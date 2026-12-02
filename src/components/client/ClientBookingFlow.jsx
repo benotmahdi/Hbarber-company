@@ -271,52 +271,60 @@ export default function ClientBookingFlow({
               </div>
             </div>
             <div ref={barbersScrollRef} className="flex gap-3 overflow-x-auto pb-2 scrollbar-hide">
-              <button
-                type="button"
-                onClick={() => setBooking((p) => ({ ...p, barberId: 'ANY', time: '' }))}
-                className={`shrink-0 w-28 p-3 rounded-3xl border flex flex-col items-center justify-center gap-2 transition-colors ${
-                  booking.barberId === 'ANY'
-                    ? 'border-[#00E676] bg-emerald-500/10'
-                    : 'border-white/10 bg-[#0B0B0D] hover:border-white/25'
-                }`}
-              >
-                <div
-                  className={`w-16 h-16 rounded-full flex items-center justify-center border-2 ${
-                    booking.barberId === 'ANY'
-                      ? 'border-[#00E676] bg-[#00E676]/15 text-[#00E676]'
-                      : 'border-white/20 bg-white/5 text-neutral-300'
-                  }`}
-                >
-                  <Users className="w-7 h-7" />
+              {activeBarbers.length === 0 ? (
+                <div className="w-full p-4 rounded-2xl bg-[#0B0B0D] border border-white/10 text-xs text-neutral-400">
+                  {t.noBarbersAvailable || 'Aucun barbier disponible pour le moment.'}
                 </div>
-                <div className="text-center">
-                  <div className="text-[11px] font-extrabold leading-tight">{t.anyBarber}</div>
-                </div>
-              </button>
-              {activeBarbers.map((b) => (
-                <button
-                  key={b.id}
-                  type="button"
-                  onClick={() =>
-                    setBooking((p) => ({
-                      ...p,
-                      barberId: b.id,
-                      time: ''
-                    }))
-                  }
-                  className={`shrink-0 w-28 p-3 rounded-3xl border flex flex-col items-center gap-2 transition-colors ${
-                    booking.barberId === b.id
-                      ? 'border-[#00E676] bg-emerald-500/10'
-                      : 'border-white/10 bg-[#0B0B0D] hover:border-white/25'
-                  }`}
-                >
-                  <BarberAvatar photo={b.photo} name={b.name} color={b.color} selected={booking.barberId === b.id} />
-                  <div className="flex items-center gap-1.5 text-xs font-bold">
-                    <span className="w-2 h-2 rounded-full shrink-0" style={{ background: b.color || '#00E676' }} />
-                    <span className="truncate">{b.name}</span>
-                  </div>
-                </button>
-              ))}
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setBooking((p) => ({ ...p, barberId: 'ANY', time: '' }))}
+                    className={`shrink-0 w-28 p-3 rounded-3xl border flex flex-col items-center justify-center gap-2 transition-colors ${
+                      booking.barberId === 'ANY'
+                        ? 'border-[#00E676] bg-emerald-500/10'
+                        : 'border-white/10 bg-[#0B0B0D] hover:border-white/25'
+                    }`}
+                  >
+                    <div
+                      className={`w-16 h-16 rounded-full flex items-center justify-center border-2 ${
+                        booking.barberId === 'ANY'
+                          ? 'border-[#00E676] bg-[#00E676]/15 text-[#00E676]'
+                          : 'border-white/20 bg-white/5 text-neutral-300'
+                      }`}
+                    >
+                      <Users className="w-7 h-7" />
+                    </div>
+                    <div className="text-center">
+                      <div className="text-[11px] font-extrabold leading-tight">{t.anyBarber}</div>
+                    </div>
+                  </button>
+                  {activeBarbers.map((b) => (
+                    <button
+                      key={b.id}
+                      type="button"
+                      onClick={() =>
+                        setBooking((p) => ({
+                          ...p,
+                          barberId: b.id,
+                          time: ''
+                        }))
+                      }
+                      className={`shrink-0 w-28 p-3 rounded-3xl border flex flex-col items-center gap-2 transition-colors ${
+                        booking.barberId === b.id
+                          ? 'border-[#00E676] bg-emerald-500/10'
+                          : 'border-white/10 bg-[#0B0B0D] hover:border-white/25'
+                      }`}
+                    >
+                      <BarberAvatar photo={b.photo} name={b.name} color={b.color} selected={booking.barberId === b.id} />
+                      <div className="flex items-center gap-1.5 text-xs font-bold">
+                        <span className="w-2 h-2 rounded-full shrink-0" style={{ background: b.color || '#00E676' }} />
+                        <span className="truncate">{b.name}</span>
+                      </div>
+                    </button>
+                  ))}
+                </>
+              )}
             </div>
           </section>
 
@@ -486,41 +494,49 @@ export default function ClientBookingFlow({
           <div className="space-y-2">
             <div className="text-xs font-bold text-neutral-400">{t.switchBarberQuick}</div>
             <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-hide">
-              <button
-                type="button"
-                onClick={() => setBooking((p) => ({ ...p, barberId: 'ANY', time: '' }))}
-                className={`shrink-0 px-3 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 ${
-                  booking.barberId === 'ANY'
-                    ? 'bg-[#00E676] text-[#050505] border-[#00E676]'
-                    : 'bg-[#0B0B0D] border-white/10 text-neutral-300'
-                }`}
-              >
-                <Users className="w-3.5 h-3.5" /> {t.anyBarber}
-              </button>
-              {activeBarbers.map((b) => (
-                <button
-                  key={b.id}
-                  type="button"
-                  onClick={() => setBooking((p) => ({ ...p, barberId: b.id, time: '' }))}
-                  className={`shrink-0 px-3 py-2 rounded-xl border text-xs font-bold flex items-center gap-2 ${
-                    booking.barberId === b.id
-                      ? 'bg-[#00E676] text-[#050505] border-[#00E676]'
-                      : 'bg-[#0B0B0D] border-white/10 text-neutral-300'
-                  }`}
-                >
-                  {b.photo ? (
-                    <img
-                      src={b.photo}
-                      alt={b.name}
-                      className="w-4 h-4 rounded-full object-cover shrink-0 border"
-                      style={{ borderColor: b.color || '#00E676' }}
-                    />
-                  ) : (
-                    <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: b.color || '#00E676' }} />
-                  )}
-                  {b.name}
-                </button>
-              ))}
+              {activeBarbers.length === 0 ? (
+                <div className="px-3 py-2 rounded-xl bg-[#0B0B0D] border border-white/10 text-xs text-neutral-400">
+                  {t.noBarbersAvailable || 'Aucun barbier disponible pour le moment.'}
+                </div>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setBooking((p) => ({ ...p, barberId: 'ANY', time: '' }))}
+                    className={`shrink-0 px-3 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 ${
+                      booking.barberId === 'ANY'
+                        ? 'bg-[#00E676] text-[#050505] border-[#00E676]'
+                        : 'bg-[#0B0B0D] border-white/10 text-neutral-300'
+                    }`}
+                  >
+                    <Users className="w-3.5 h-3.5" /> {t.anyBarber}
+                  </button>
+                  {activeBarbers.map((b) => (
+                    <button
+                      key={b.id}
+                      type="button"
+                      onClick={() => setBooking((p) => ({ ...p, barberId: b.id, time: '' }))}
+                      className={`shrink-0 px-3 py-2 rounded-xl border text-xs font-bold flex items-center gap-2 ${
+                        booking.barberId === b.id
+                          ? 'bg-[#00E676] text-[#050505] border-[#00E676]'
+                          : 'bg-[#0B0B0D] border-white/10 text-neutral-300'
+                      }`}
+                    >
+                      {b.photo ? (
+                        <img
+                          src={b.photo}
+                          alt={b.name}
+                          className="w-4 h-4 rounded-full object-cover shrink-0 border"
+                          style={{ borderColor: b.color || '#00E676' }}
+                        />
+                      ) : (
+                        <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: b.color || '#00E676' }} />
+                      )}
+                      {b.name}
+                    </button>
+                  ))}
+                </>
+              )}
             </div>
           </div>
 

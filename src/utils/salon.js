@@ -172,7 +172,7 @@ export const timeToMinutes = (t) => {
 };
 
 export const getOpeningMinutesForDay = (dow) =>
-  dow === 0 ? null : dow === 5 ? 15 * 60 : 10 * 60 + 30;
+  dow === 5 ? 15 * 60 : 10 * 60 + 30;
 
 export const isWithinBusinessHours = (dow, start, dur) => {
   const open = getOpeningMinutesForDay(dow);
@@ -217,7 +217,7 @@ export const buildNext14Days = (locale = 'fr-FR', nowDate = new Date()) => {
     return {
       id: dz.dateId,
       dayOfWeek: dz.dayOfWeek,
-      isClosed: dz.dayOfWeek === 0,
+      isClosed: false,
       dayNum: dz.day,
       weekdayShort: d.toLocaleDateString(locale, { weekday: 'short', timeZone: BUSINESS_TZ }),
       weekdayLong: d.toLocaleDateString(locale, { weekday: 'long', timeZone: BUSINESS_TZ }),
@@ -227,7 +227,6 @@ export const buildNext14Days = (locale = 'fr-FR', nowDate = new Date()) => {
 };
 
 export const getSlotsForDay = (dow) => {
-  if (dow === 0) return [];
   const slots = [];
   let h = dow === 5 ? 15 : 10;
   let m = dow === 5 ? 0 : 30;

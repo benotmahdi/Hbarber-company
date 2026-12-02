@@ -17,6 +17,7 @@ import {
   intervalsOverlap,
   getTimeBuckets,
   getSlotsForDay,
+  buildNext14Days,
   calculateBookingTotals,
   INITIAL_SERVICES,
   INITIAL_BANNERS
@@ -43,20 +44,28 @@ test('Phone normalization and validation handle Algerian formats and reject malf
   assert.equal(isValidPhone('123'), false);
 });
 
-test('Hydra Algiers business hours enforce Sunday closed, Friday 15:00-23:00, and closing cap', () => {
-  assert.equal(getOpeningMinutesForDay(0), null);
+test('Hydra Algiers business hours open Sundays (7/7), Friday 15:00-23:00, and enforce closing cap', () => {
+  assert.equal(getOpeningMinutesForDay(0), 10 * 60 + 30);
   assert.equal(getOpeningMinutesForDay(5), 15 * 60);
   assert.equal(getOpeningMinutesForDay(1), 10 * 60 + 30);
 
-  assert.equal(getSlotsForDay(0).length, 0);
+  assert.equal(getSlotsForDay(0)[0], '10:30');
+  assert.equal(getSlotsForDay(0).at(-1), '22:30');
   assert.equal(getSlotsForDay(5)[0], '15:00');
   assert.equal(getSlotsForDay(1)[0], '10:30');
 
-  assert.equal(isWithinBusinessHours(0, '12:00', 30), false);
+  assert.equal(isWithinBusinessHours(0, '10:00', 30), false);
+  assert.equal(isWithinBusinessHours(0, '12:00', 30), true);
+  assert.equal(isWithinBusinessHours(0, '22:30', 30), true);
+  assert.equal(isWithinBusinessHours(0, '22:30', 60), false);
   assert.equal(isWithinBusinessHours(5, '14:30', 30), false);
   assert.equal(isWithinBusinessHours(5, '15:00', 30), true);
   assert.equal(isWithinBusinessHours(1, '22:30', 30), true);
   assert.equal(isWithinBusinessHours(1, '22:30', 60), false);
+
+  const days = buildNext14Days('fr-FR');
+  assert.equal(days.length, 14);
+  assert.equal(days.every((d) => d.isClosed === false), true);
 });
 
 test('Duration-aware overlap and 15-min bucket allocation stay consistent', () => {

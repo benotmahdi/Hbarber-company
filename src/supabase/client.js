@@ -378,3 +378,28 @@ export async function logOwnPasswordChangeRpc(tenantId) {
   if (!supabase) return;
   await supabase.rpc('log_own_password_change', { p_tenant_id: tenantId });
 }
+
+export async function toggleBarberAvailabilityRpc(tenantId, barber, nextActive) {
+  if (!supabase) throw new Error('Supabase non configuré.');
+  const activeFlag = Boolean(nextActive);
+  const { data, error } = await supabase.rpc('toggle_barber_availability', {
+    p_tenant_id: tenantId,
+    p_barber_id: barber.id,
+    p_active: activeFlag
+  });
+  if (!error) return data;
+
+  const msg = String(error?.message || '').toLowerCase();
+  const fnMissing =
+    error?.code === '42883' ||
+    error?.code === 'PGRST202' ||
+    msg.includes('could not find the function') ||
+    msg.includes('toggle_barber_availability');
+
+  if (fnMissing) {
+    await upsertCatalogRow('staff', tenantId, { ...barber, active: activeFlag });
+    return { id: barber.id, name: barber.name, active: activeFlag };
+  }
+
+  throwIfError(error, 'Mise à jour disponibilité refusée.');
+}

@@ -45,6 +45,7 @@ import {
   subscribePublicCatalog,
   subscribeStaffData,
   supabase,
+  toggleBarberAvailabilityRpc,
   updateReservationStatusRpc,
   upsertCatalogRow
 } from './supabase/client.js';
@@ -205,6 +206,12 @@ export default function App() {
   const activeServices = useMemo(() => services.filter((s) => s.active !== false), [services]);
   const activeBarbers = useMemo(() => staff.filter((b) => b.active !== false), [staff]);
   const activeBanners = useMemo(() => banners.filter((b) => b.active !== false), [banners]);
+
+  useEffect(() => {
+    if (booking.barberId !== 'ANY' && !activeBarbers.some((b) => b.id === booking.barberId)) {
+      setBooking((p) => ({ ...p, barberId: 'ANY', time: '' }));
+    }
+  }, [activeBarbers, booking.barberId]);
 
   const selectedServiceObjs = useMemo(
     () => booking.serviceIds.map((id) => services.find((s) => s.id === id)).filter(Boolean),
@@ -490,6 +497,25 @@ export default function App() {
       notify('Enregistré.');
     } catch (err) {
       notify(err?.message || 'Enregistrement refusé.', 'error');
+    }
+  };
+
+  const handleToggleBarberAvailability = async (barber) => {
+    if (!barber?.id) return;
+    const nextActive = barber.active === false;
+    if (!isSupabaseConfigured) {
+      setStaff((prev) => prev.map((b) => (b.id === barber.id ? { ...b, active: nextActive } : b)));
+      notify(`${barber.name} : ${nextActive ? 'ON (visible clients)' : 'OFF (masqué)'}`);
+      return;
+    }
+    setStaff((prev) => prev.map((b) => (b.id === barber.id ? { ...b, active: nextActive } : b)));
+    try {
+      await toggleBarberAvailabilityRpc(tenantId, barber, nextActive);
+      await loadPublicCatalogTable(tenantId, 'staff', { onStaff: setStaff });
+      notify(`${barber.name} : ${nextActive ? 'ON (visible clients)' : 'OFF (masqué)'}`);
+    } catch (err) {
+      setStaff((prev) => prev.map((b) => (b.id === barber.id ? { ...b, active: !nextActive } : b)));
+      notify(err?.message || 'Mise à jour disponibilité refusée.', 'error');
     }
   };
 
@@ -783,6 +809,7 @@ export default function App() {
                 onSaveService={(item) => upsertCatalogItem('services', item, 'srv')}
                 onDeleteService={(id) => deleteCatalogItem('services', id)}
                 onSaveBarber={(item) => upsertCatalogItem('staff', item, 'barber')}
+                onToggleBarber={handleToggleBarberAvailability}
                 onDeleteBarber={(id) => deleteCatalogItem('staff', id)}
                 onSaveProduct={(item) => upsertCatalogItem('products', item, 'prod')}
                 onAdjustStock={handleAdjustStock}

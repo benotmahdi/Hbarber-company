@@ -60,6 +60,7 @@ export default function AdminDashboard({
   onSaveService,
   onDeleteService,
   onSaveBarber,
+  onToggleBarber,
   onDeleteBarber,
   onSaveProduct,
   onAdjustStock,
@@ -90,6 +91,7 @@ export default function AdminDashboard({
 
   const [srvForm, setSrvForm] = useState(EMPTY_SERVICE);
   const [barberForm, setBarberForm] = useState(EMPTY_STAFF);
+  const [togglingBarberId, setTogglingBarberId] = useState(null);
   const [prodForm, setProdForm] = useState(EMPTY_PRODUCT);
   const [invFilter, setInvFilter] = useState('ALL');
   const [bannerForm, setBannerForm] = useState(EMPTY_BANNER);
@@ -705,7 +707,7 @@ export default function AdminDashboard({
                     )}
                     <label className="flex items-center gap-2 text-xs font-bold">
                       <input type="checkbox" checked={barberForm.active !== false} onChange={(e) => setBarberForm((p) => ({ ...p, active: e.target.checked }))} className="accent-[#00E676]" />
-                      Actif
+                      Disponible (ON sur le site)
                     </label>
                   </div>
                   {!barberForm.photo && (
@@ -727,31 +729,85 @@ export default function AdminDashboard({
               </div>
             </form>
           )}
+          <div className="p-3.5 rounded-2xl bg-[#0B0B0D] border border-white/10 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="font-display text-sm font-extrabold">Disponibilité des barbiers (ON / OFF)</div>
+              <p className="text-[11px] text-neutral-400">
+                Basculez chaque barbier en <span className="text-[#00E676] font-bold">ON</span> ou <span className="text-neutral-300 font-bold">OFF</span>. Seuls les barbiers en <span className="text-[#00E676] font-bold">ON</span> s’affichent sur le site de réservation.
+              </p>
+            </div>
+            <span className="px-3 py-1 rounded-full bg-[#00E676]/15 border border-[#00E676]/35 text-[#00E676] text-xs font-extrabold">
+              {staff.filter((b) => b.active !== false).length} / {staff.length} ON
+            </span>
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-            {staff.map((b) => (
-              <div key={b.id} className="p-4 rounded-2xl bg-[#0B0B0D] border border-white/10 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <BarberAvatar photo={b.photo} name={b.name} color={b.color} size="sm" />
-                  <div>
-                    <div className="text-sm font-bold flex items-center gap-1.5">
-                      <span className="w-2 h-2 rounded-full" style={{ background: b.color }} />
-                      {b.name}
+            {staff.map((b) => {
+              const isOn = b.active !== false;
+              const busy = togglingBarberId === b.id;
+              return (
+                <div
+                  key={b.id}
+                  className={`p-4 rounded-2xl bg-[#0B0B0D] border flex items-center justify-between gap-3 transition-opacity ${
+                    isOn ? 'border-emerald-500/25' : 'border-white/5 opacity-70'
+                  }`}
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <BarberAvatar photo={b.photo} name={b.name} color={b.color} size="sm" />
+                    <div className="min-w-0">
+                      <div className="text-sm font-bold flex items-center gap-1.5">
+                        <span className="w-2 h-2 rounded-full shrink-0" style={{ background: b.color }} />
+                        <span className="truncate">{b.name}</span>
+                      </div>
+                      <div className={`text-[11px] font-bold ${isOn ? 'text-[#00E676]' : 'text-neutral-500'}`}>
+                        {isOn ? 'ON • Visible clients' : 'OFF • Masqué'}
+                      </div>
                     </div>
-                    <div className="text-[11px] text-neutral-400">{b.active !== false ? 'Actif' : 'Inactif'}</div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={isOn}
+                      aria-label={`Disponibilité ${b.name}`}
+                      disabled={busy}
+                      onClick={async () => {
+                        if (!onToggleBarber || busy) return;
+                        setTogglingBarberId(b.id);
+                        try {
+                          await onToggleBarber(b);
+                        } finally {
+                          setTogglingBarberId(null);
+                        }
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-full border text-[10px] font-extrabold transition-colors disabled:opacity-50 ${
+                        isOn
+                          ? 'bg-[#00E676]/15 border-[#00E676]/45 text-[#00E676]'
+                          : 'bg-white/5 border-white/15 text-neutral-400'
+                      }`}
+                    >
+                      <span className={`relative w-7 h-4 rounded-full transition-colors ${isOn ? 'bg-[#00E676]' : 'bg-neutral-700'}`}>
+                        <span
+                          className={`absolute top-0.5 left-0.5 w-3 h-3 rounded-full bg-[#050505] transition-transform ${
+                            isOn ? 'translate-x-3' : 'translate-x-0'
+                          }`}
+                        />
+                      </span>
+                      <span className="w-5 text-center">{isOn ? 'ON' : 'OFF'}</span>
+                    </button>
+                    {isOwner && (
+                      <div className="flex gap-1">
+                        <button type="button" aria-label={`Modifier ${b.name}`} onClick={() => setBarberForm(b)} className="p-1.5 rounded-lg bg-white/5 hover:bg-white/15">
+                          <Edit3 className="w-3.5 h-3.5" />
+                        </button>
+                        <button type="button" aria-label={`Supprimer ${b.name}`} onClick={() => onDeleteBarber(b.id)} className="p-1.5 rounded-lg bg-red-500/10 text-red-300 hover:bg-red-500/20">
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
-                {isOwner && (
-                  <div className="flex gap-1.5">
-                    <button type="button" aria-label={`Modifier ${b.name}`} onClick={() => setBarberForm(b)} className="p-1.5 rounded-lg bg-white/5 hover:bg-white/15">
-                      <Edit3 className="w-3.5 h-3.5" />
-                    </button>
-                    <button type="button" aria-label={`Supprimer ${b.name}`} onClick={() => onDeleteBarber(b.id)} className="p-1.5 rounded-lg bg-red-500/10 text-red-300 hover:bg-red-500/20">
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                )}
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}

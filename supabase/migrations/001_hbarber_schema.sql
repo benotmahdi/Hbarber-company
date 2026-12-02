@@ -390,9 +390,6 @@ BEGIN
     RAISE EXCEPTION 'Exceeds 14-day window.';
   END IF;
   v_dow := extract(dow FROM v_target_date)::integer;
-  IF v_dow = 0 THEN
-    RAISE EXCEPTION 'Closed on Sundays.';
-  END IF;
   v_open_mins := CASE WHEN v_dow = 5 THEN 15 * 60 ELSE 10 * 60 + 30 END;
   v_start_mins := public.time_to_minutes(p_time);
   IF v_start_mins < 0 OR (v_start_mins % 15) <> 0 THEN
@@ -1301,6 +1298,61 @@ BEGIN
 END;
 $$;
 
+CREATE OR REPLACE FUNCTION public.toggle_barber_availability(
+  p_tenant_id text,
+  p_barber_id text,
+  p_active boolean
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_tenant text := lower(public.clean_text(p_tenant_id, 40));
+  v_barber_id text := public.clean_text(p_barber_id, 64);
+  v_active boolean := coalesce(p_active, true);
+  v_staff public.staff_accounts%ROWTYPE;
+  v_barber public.staff%ROWTYPE;
+  v_now bigint := (extract(epoch FROM now()) * 1000)::bigint;
+BEGIN
+  IF NOT public.is_staff(v_tenant) THEN
+    RAISE EXCEPTION 'Insufficient privileges.';
+  END IF;
+
+  IF v_barber_id = '' THEN
+    RAISE EXCEPTION 'Barber ID required.';
+  END IF;
+
+  SELECT * INTO v_staff
+  FROM public.staff_accounts
+  WHERE uid = auth.uid() AND tenant_id = v_tenant;
+
+  UPDATE public.staff
+  SET active = v_active
+  WHERE tenant_id = v_tenant AND id = v_barber_id
+  RETURNING * INTO v_barber;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Barber not found.';
+  END IF;
+
+  INSERT INTO public.security_audit_logs (tenant_id, action, target_id, actor_uid, actor_name, actor_role, details, created_at)
+  VALUES (
+    v_tenant,
+    'BARBER_AVAILABILITY_TOGGLED',
+    v_barber.id,
+    auth.uid()::text,
+    coalesce(v_staff.name, 'Staff'),
+    coalesce(v_staff.role, 'staff'),
+    jsonb_build_object('name', v_barber.name, 'active', v_barber.active),
+    v_now
+  );
+
+  RETURN jsonb_build_object('id', v_barber.id, 'name', v_barber.name, 'active', v_barber.active);
+END;
+$$;
+
 CREATE OR REPLACE FUNCTION public.log_own_password_change(
   p_tenant_id text
 )
@@ -1348,6 +1400,7 @@ REVOKE ALL ON FUNCTION public.complete_paid_checkout(text, text, jsonb, boolean)
 REVOKE ALL ON FUNCTION public.adjust_product_stock(text, text, integer) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.resolve_staff_login_email(text, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.change_own_username(text, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.toggle_barber_availability(text, text, boolean) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.log_own_password_change(text) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION public.create_reservation(text, text, text, text, text, text, text[], text, jsonb) TO anon, authenticated;
@@ -1359,6 +1412,7 @@ GRANT EXECUTE ON FUNCTION public.complete_paid_checkout(text, text, jsonb, boole
 GRANT EXECUTE ON FUNCTION public.adjust_product_stock(text, text, integer) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.resolve_staff_login_email(text, text) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.change_own_username(text, text) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.toggle_barber_availability(text, text, boolean) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.log_own_password_change(text) TO authenticated;
 
 -- ----------------------------------------------------------------------------
