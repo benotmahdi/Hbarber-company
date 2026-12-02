@@ -181,6 +181,11 @@ export default function AdminDashboard({
     });
   }, [reservations, resSearch, resDateFilter, resStatusFilter, todayId]);
 
+  const onBarbersCount = useMemo(
+    () => staff.filter((b) => b.active !== false).length,
+    [staff]
+  );
+
   if (!activeAdmin) {
     return (
       <main className="max-w-md mx-auto px-4 py-10">
@@ -255,11 +260,6 @@ export default function AdminDashboard({
       </main>
     );
   }
-
-  const onBarbersCount = useMemo(
-    () => staff.filter((b) => b.active !== false).length,
-    [staff]
-  );
 
   const handleToggleBarber = async (barber) => {
     if (!onToggleBarber || togglingBarberId === barber.id) return;
