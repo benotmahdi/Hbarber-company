@@ -68,6 +68,8 @@ export default function AdminDashboard({
   onDeleteBanner,
   onSaveSettings,
   onManageStaffAccount,
+  onChangeOwnUsername,
+  onChangeOwnPassword,
   notify
 }) {
   const [loginUsername, setLoginUsername] = useState('');
@@ -109,6 +111,24 @@ export default function AdminDashboard({
     name: '', username: '', password: '', role: 'cashier'
   });
   const [accountBusy, setAccountBusy] = useState(false);
+
+  const [usernameForm, setUsernameForm] = useState({
+    newUsername: '', currentPassword: ''
+  });
+  const [usernameBusy, setUsernameBusy] = useState(false);
+  const [usernameError, setUsernameError] = useState('');
+
+  const [passwordForm, setPasswordForm] = useState({
+    currentPassword: '', newPassword: '', confirmPassword: ''
+  });
+  const [passwordBusy, setPasswordBusy] = useState(false);
+  const [passwordError, setPasswordError] = useState('');
+
+  useEffect(() => {
+    if (activeAdmin?.username) {
+      setUsernameForm((prev) => ({ ...prev, newUsername: prev.newUsername || activeAdmin.username }));
+    }
+  }, [activeAdmin?.username]);
 
   const todayId = getAlgiersParts().dateId;
   const isOwner = activeAdmin?.role === 'owner';
@@ -275,8 +295,11 @@ export default function AdminDashboard({
     <main className="max-w-5xl mx-auto px-4 py-6 pb-20 space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-2xl bg-[#0B0B0D] border border-white/10">
         <div>
-          <div className="font-display text-lg font-extrabold flex items-center gap-2">
-            {activeAdmin.name}
+          <div className="font-display text-lg font-extrabold flex flex-wrap items-center gap-2">
+            <span>{activeAdmin.name}</span>
+            {activeAdmin.username && (
+              <span className="font-mono text-xs text-neutral-400">@{activeAdmin.username}</span>
+            )}
             <span className="px-2 py-0.5 rounded-lg bg-[#00E676]/15 border border-[#00E676]/40 text-[#00E676] text-[11px] font-extrabold uppercase">
               {activeAdmin.role}
             </span>
@@ -935,6 +958,148 @@ export default function AdminDashboard({
 
       {adminTab === 'settings' && isOwner && (
         <div className="space-y-6">
+          <div className="p-4 rounded-2xl bg-[#0B0B0D] border border-emerald-500/30 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-display text-base font-extrabold flex items-center gap-2">
+                <KeyRound className="w-4 h-4 text-[#00E676]" /> Mon Compte Admin
+              </h2>
+              {activeAdmin?.username && (
+                <span className="font-mono text-xs text-[#00E676]">@{activeAdmin.username}</span>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setUsernameBusy(true);
+                  setUsernameError('');
+                  try {
+                    const res = await onChangeOwnUsername(usernameForm);
+                    if (res?.ok) {
+                      setUsernameForm({ newUsername: res.username, currentPassword: '' });
+                    } else if (res?.error) {
+                      setUsernameError(res.error);
+                    }
+                  } finally {
+                    setUsernameBusy(false);
+                  }
+                }}
+                className="p-3.5 rounded-xl bg-black/60 border border-white/10 space-y-2.5"
+              >
+                <div className="text-xs font-extrabold text-white">Changer le nom d’utilisateur</div>
+                {usernameError && (
+                  <p className="text-[11px] text-red-400 font-medium">{usernameError}</p>
+                )}
+                <input
+                  required
+                  dir="ltr"
+                  type="text"
+                  minLength={3}
+                  maxLength={32}
+                  value={usernameForm.newUsername}
+                  onChange={(e) => {
+                    setUsernameForm((p) => ({
+                      ...p,
+                      newUsername: e.target.value.toLowerCase().replace(/[^a-z0-9._-]/g, '')
+                    }));
+                    if (usernameError) setUsernameError('');
+                  }}
+                  placeholder="Nouveau nom d’utilisateur"
+                  className="w-full p-2.5 rounded-xl bg-black border border-white/15 focus:border-[#00E676] outline-none text-xs"
+                />
+                <input
+                  required
+                  dir="ltr"
+                  type="password"
+                  value={usernameForm.currentPassword}
+                  onChange={(e) => {
+                    setUsernameForm((p) => ({ ...p, currentPassword: e.target.value }));
+                    if (usernameError) setUsernameError('');
+                  }}
+                  placeholder="Mot de passe actuel"
+                  className="w-full p-2.5 rounded-xl bg-black border border-white/15 focus:border-[#00E676] outline-none text-xs"
+                />
+                <button
+                  type="submit"
+                  disabled={usernameBusy}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#00E676] text-[#050505] text-xs font-extrabold disabled:opacity-40"
+                >
+                  <Check className="w-3.5 h-3.5" /> {usernameBusy ? '...' : 'Mettre à jour'}
+                </button>
+              </form>
+
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setPasswordBusy(true);
+                  setPasswordError('');
+                  try {
+                    const res = await onChangeOwnPassword(passwordForm);
+                    if (res?.ok) {
+                      setPasswordForm({ currentPassword: '', newPassword: '', confirmPassword: '' });
+                    } else if (res?.error) {
+                      setPasswordError(res.error);
+                    }
+                  } finally {
+                    setPasswordBusy(false);
+                  }
+                }}
+                className="p-3.5 rounded-xl bg-black/60 border border-white/10 space-y-2.5"
+              >
+                <div className="text-xs font-extrabold text-white">Changer le mot de passe</div>
+                {passwordError && (
+                  <p className="text-[11px] text-red-400 font-medium">{passwordError}</p>
+                )}
+                <input
+                  required
+                  dir="ltr"
+                  type="password"
+                  value={passwordForm.currentPassword}
+                  onChange={(e) => {
+                    setPasswordForm((p) => ({ ...p, currentPassword: e.target.value }));
+                    if (passwordError) setPasswordError('');
+                  }}
+                  placeholder="Mot de passe actuel"
+                  className="w-full p-2.5 rounded-xl bg-black border border-white/15 focus:border-[#00E676] outline-none text-xs"
+                />
+                <input
+                  required
+                  dir="ltr"
+                  type="password"
+                  minLength={10}
+                  value={passwordForm.newPassword}
+                  onChange={(e) => {
+                    setPasswordForm((p) => ({ ...p, newPassword: e.target.value }));
+                    if (passwordError) setPasswordError('');
+                  }}
+                  placeholder="Nouveau mot de passe (10+ car.)"
+                  className="w-full p-2.5 rounded-xl bg-black border border-white/15 focus:border-[#00E676] outline-none text-xs"
+                />
+                <input
+                  required
+                  dir="ltr"
+                  type="password"
+                  minLength={10}
+                  value={passwordForm.confirmPassword}
+                  onChange={(e) => {
+                    setPasswordForm((p) => ({ ...p, confirmPassword: e.target.value }));
+                    if (passwordError) setPasswordError('');
+                  }}
+                  placeholder="Confirmer le nouveau mot de passe"
+                  className="w-full p-2.5 rounded-xl bg-black border border-white/15 focus:border-[#00E676] outline-none text-xs"
+                />
+                <button
+                  type="submit"
+                  disabled={passwordBusy}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#00E676] text-[#050505] text-xs font-extrabold disabled:opacity-40"
+                >
+                  <Check className="w-3.5 h-3.5" /> {passwordBusy ? '...' : 'Changer le mot de passe'}
+                </button>
+              </form>
+            </div>
+          </div>
+
           <form
             onSubmit={async (e) => {
               e.preventDefault();

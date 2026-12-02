@@ -18,12 +18,16 @@ import {
   getTimeBuckets,
   isPastTimeSlot,
   isValidPhone,
+  isValidUsername,
   isWithinBusinessHours,
-  normalizePhone
+  normalizePhone,
+  normalizeUsername,
+  validatePasswordChange
 } from './utils/salon.js';
 import {
   adjustProductStockRpc,
   cancelReservationRpc,
+  changeOwnUsernameRpc,
   completePaidCheckoutRpc,
   createReservationRpc,
   deleteCatalogRow,
@@ -31,6 +35,7 @@ import {
   isSupabaseConfigured,
   loadPublicCatalogTable,
   loadStaffTable,
+  logOwnPasswordChangeRpc,
   lookupReservationRpc,
   manageStaffAccountEdge,
   rescheduleReservationRpc,
@@ -542,6 +547,77 @@ export default function App() {
     }
   };
 
+  const handleChangeOwnUsername = async ({ currentPassword, newUsername }) => {
+    if (!isSupabaseConfigured || !supabase || !activeAdmin?.email) {
+      return { ok: false, error: t.authUnavailable };
+    }
+    const cleanNew = normalizeUsername(newUsername);
+    if (!isValidUsername(cleanNew)) {
+      return { ok: false, error: 'Nom d’utilisateur invalide (3-32 caractères: a-z, 0-9, ., _, -).' };
+    }
+    if (!currentPassword) {
+      return { ok: false, error: 'Mot de passe actuel requis.' };
+    }
+    try {
+      const { error: reauthErr } = await supabase.auth.signInWithPassword({
+        email: activeAdmin.email,
+        password: currentPassword
+      });
+      if (reauthErr) {
+        return { ok: false, error: 'Mot de passe actuel incorrect.' };
+      }
+      const res = await changeOwnUsernameRpc(tenantId, cleanNew);
+      const nextUsername = res?.username || cleanNew;
+      setActiveAdmin((prev) => (prev ? { ...prev, username: nextUsername } : prev));
+      loadStaffTable(tenantId, 'staff_accounts', { onStaffAccounts: setStaffAccounts });
+      loadStaffTable(tenantId, 'security_audit_logs', { onAuditLogs: setAuditLogs });
+      notify(`Nom d’utilisateur mis à jour : @${nextUsername}`);
+      return { ok: true, username: nextUsername };
+    } catch (err) {
+      const msg = String(err?.message || '');
+      if (msg.includes('change_own_username')) {
+        return {
+          ok: false,
+          error: 'Exécutez supabase/migrations/005_account_credentials.sql dans Supabase SQL Editor pour activer le changement de nom d’utilisateur.'
+        };
+      }
+      return { ok: false, error: msg || 'Impossible de modifier le nom d’utilisateur.' };
+    }
+  };
+
+  const handleChangeOwnPassword = async ({ currentPassword, newPassword, confirmPassword }) => {
+    if (!isSupabaseConfigured || !supabase || !activeAdmin?.email) {
+      return { ok: false, error: t.authUnavailable };
+    }
+    const check = validatePasswordChange({ currentPassword, newPassword, confirmPassword });
+    if (!check.ok) {
+      return { ok: false, error: check.error };
+    }
+    try {
+      const { error: reauthErr } = await supabase.auth.signInWithPassword({
+        email: activeAdmin.email,
+        password: currentPassword
+      });
+      if (reauthErr) {
+        return { ok: false, error: 'Mot de passe actuel incorrect.' };
+      }
+      const { error: updateErr } = await supabase.auth.updateUser({ password: newPassword });
+      if (updateErr) {
+        return { ok: false, error: updateErr.message || 'Mise à jour du mot de passe refusée.' };
+      }
+      try {
+        await logOwnPasswordChangeRpc(tenantId);
+        loadStaffTable(tenantId, 'security_audit_logs', { onAuditLogs: setAuditLogs });
+      } catch {
+        // Optional audit RPC may not yet be applied in older SQL schemas
+      }
+      notify('Mot de passe mis à jour.');
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err?.message || 'Erreur lors du changement de mot de passe.' };
+    }
+  };
+
   const resetBookingFlow = () => {
     setBooking({
       serviceIds: [],
@@ -715,6 +791,8 @@ export default function App() {
                 onDeleteBanner={(id) => deleteCatalogItem('banners', id)}
                 onSaveSettings={handleSaveSettings}
                 onManageStaffAccount={handleManageStaffAccount}
+                onChangeOwnUsername={handleChangeOwnUsername}
+                onChangeOwnPassword={handleChangeOwnPassword}
                 notify={notify}
               />
             </Suspense>

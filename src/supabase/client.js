@@ -363,3 +363,18 @@ export async function manageStaffAccountEdge(tenantId, payload) {
   }
   return data;
 }
+
+export async function changeOwnUsernameRpc(tenantId, newUsername) {
+  if (!supabase) throw new Error('Supabase non configuré.');
+  const { data, error } = await supabase.rpc('change_own_username', {
+    p_tenant_id: tenantId,
+    p_new_username: newUsername
+  });
+  throwIfError(error, 'Impossible de modifier le nom d’utilisateur.');
+  return data;
+}
+
+export async function logOwnPasswordChangeRpc(tenantId) {
+  if (!supabase) return;
+  await supabase.rpc('log_own_password_change', { p_tenant_id: tenantId });
+}

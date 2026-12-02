@@ -207,6 +207,75 @@ Deno.serve(async (req) => {
       return jsonResponse({ uid, role });
     }
 
+    if (action === 'updateCredentials') {
+      const uid = cleanText(body?.uid, 128);
+      const nextUsernameRaw = cleanText(body?.username, 32).replace(/^@/, '').toLowerCase();
+      const nextPassword = typeof body?.password === 'string' ? body.password : '';
+      if (!uid || (!nextUsernameRaw && !nextPassword)) {
+        return jsonResponse({ error: 'uid and username or password required.' }, 400);
+      }
+
+      const { data: target } = await adminClient
+        .from('staff_accounts')
+        .select('uid, tenant_id, username, name, role, active')
+        .eq('uid', uid)
+        .eq('tenant_id', ownerRow.tenant_id)
+        .maybeSingle();
+
+      if (!target) return jsonResponse({ error: 'Staff account not found.' }, 404);
+
+      const updatesDb: Record<string, unknown> = { updated_at: now };
+      const updatesAuth: Record<string, unknown> = {};
+
+      if (nextUsernameRaw && nextUsernameRaw !== target.username) {
+        if (!/^[a-z0-9._-]{3,32}$/.test(nextUsernameRaw)) {
+          return jsonResponse({ error: 'Nom d’utilisateur invalide (3-32 caractères).' }, 400);
+        }
+        const { data: dup } = await adminClient
+          .from('staff_accounts')
+          .select('uid')
+          .eq('tenant_id', ownerRow.tenant_id)
+          .ilike('username', nextUsernameRaw)
+          .neq('uid', uid)
+          .maybeSingle();
+        if (dup) return jsonResponse({ error: 'Ce nom d’utilisateur est déjà utilisé.' }, 409);
+
+        updatesDb.username = nextUsernameRaw;
+        updatesAuth.user_metadata = { name: target.name, username: nextUsernameRaw };
+      }
+
+      if (nextPassword) {
+        if (nextPassword.length < 10) {
+          return jsonResponse({ error: 'Mot de passe trop court (10+ caractères).' }, 400);
+        }
+        updatesAuth.password = nextPassword;
+      }
+
+      if (Object.keys(updatesAuth).length > 0) {
+        const { error: authErr } = await adminClient.auth.admin.updateUserById(uid, updatesAuth);
+        if (authErr) return jsonResponse({ error: authErr.message }, 400);
+      }
+
+      await Promise.all([
+        adminClient.from('staff_accounts').update(updatesDb).eq('uid', uid),
+        adminClient.from('security_audit_logs').insert({
+          tenant_id: ownerRow.tenant_id,
+          action: 'STAFF_CREDENTIALS_UPDATED',
+          target_id: uid,
+          actor_uid: callerUid,
+          actor_name: ownerRow.name,
+          actor_role: ownerRow.role,
+          details: {
+            usernameChanged: Boolean(updatesDb.username),
+            passwordChanged: Boolean(nextPassword)
+          },
+          created_at: now
+        })
+      ]);
+
+      return jsonResponse({ uid, username: updatesDb.username || target.username });
+    }
+
     return jsonResponse({ error: 'Unsupported action.' }, 400);
   } catch (err) {
     return jsonResponse({ error: err instanceof Error ? err.message : 'Unexpected server error.' }, 500);

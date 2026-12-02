@@ -7,6 +7,7 @@ import {
   normalizeUsername,
   isValidUsername,
   buildStaffAuthEmail,
+  validatePasswordChange,
   normalizeTicketCode,
   isValidTicketCode,
   resolveLookupQuery,
@@ -183,4 +184,9 @@ test('Supabase row mappers convert snake_case DB rows to camelCase UI objects cl
     active: true
   });
   assert.equal(acc.username, 'admin');
+
+  assert.equal(validatePasswordChange({ currentPassword: '', newPassword: 'LongPassword123!', confirmPassword: 'LongPassword123!' }).ok, false);
+  assert.equal(validatePasswordChange({ currentPassword: 'old', newPassword: 'short', confirmPassword: 'short' }).ok, false);
+  assert.equal(validatePasswordChange({ currentPassword: 'old', newPassword: 'LongPassword123!', confirmPassword: 'Mismatch123!' }).ok, false);
+  assert.equal(validatePasswordChange({ currentPassword: 'old', newPassword: 'LongPassword123!', confirmPassword: 'LongPassword123!' }).ok, true);
 });

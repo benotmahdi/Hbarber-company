@@ -64,6 +64,13 @@ export const buildStaffAuthEmail = (username, tenantId = 'hbarber') => {
   return `${u}.${t}@staff.hbarber.local`;
 };
 
+export const validatePasswordChange = ({ currentPassword = '', newPassword = '', confirmPassword = '' } = {}) => {
+  if (!String(currentPassword || '')) return { ok: false, error: 'Mot de passe actuel requis.' };
+  if (String(newPassword || '').length < 10) return { ok: false, error: 'Nouveau mot de passe trop court (10+ caractères).' };
+  if (String(newPassword) !== String(confirmPassword)) return { ok: false, error: 'Les nouveaux mots de passe ne correspondent pas.' };
+  return { ok: true, error: null };
+};
+
 export const TICKET_CODE_REGEX = /^HB-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{6}$/;
 
 export const normalizeTicketCode = (raw, { allowShort = false } = {}) => {
