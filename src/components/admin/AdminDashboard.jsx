@@ -95,14 +95,14 @@ export default function AdminDashboard({
   const [settingsForm, setSettingsForm] = useState({
     salonName: salonConfig.salonName || 'H BARBER',
     location: salonConfig.location || 'Hydra, Alger • 4.7 ★',
-    whatsapp: salonConfig.whatsapp || '+213666627098'
+    whatsapp: salonConfig.whatsapp || '+21320068346'
   });
 
   useEffect(() => {
     setSettingsForm({
       salonName: salonConfig.salonName || 'H BARBER',
       location: salonConfig.location || 'Hydra, Alger • 4.7 ★',
-      whatsapp: salonConfig.whatsapp || '+213666627098'
+      whatsapp: salonConfig.whatsapp || '+21320068346'
     });
   }, [salonConfig.salonName, salonConfig.location, salonConfig.whatsapp]);
   const [newAccountForm, setNewAccountForm] = useState({
@@ -946,7 +946,7 @@ export default function AdminDashboard({
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               <input required value={settingsForm.salonName} onChange={(e) => setSettingsForm((p) => ({ ...p, salonName: e.target.value }))} placeholder="Nom du salon" className="p-2.5 rounded-xl bg-black border border-white/15 text-xs" />
               <input value={settingsForm.location} onChange={(e) => setSettingsForm((p) => ({ ...p, location: e.target.value }))} placeholder="Sous-titre / Note" className="p-2.5 rounded-xl bg-black border border-white/15 text-xs" />
-              <input required dir="ltr" value={settingsForm.whatsapp} onChange={(e) => setSettingsForm((p) => ({ ...p, whatsapp: e.target.value }))} placeholder="+213..." className="p-2.5 rounded-xl bg-black border border-white/15 text-xs" />
+              <input required dir="ltr" value={settingsForm.whatsapp} onChange={(e) => setSettingsForm((p) => ({ ...p, whatsapp: e.target.value }))} placeholder="020 06 83 46 / +213..." className="p-2.5 rounded-xl bg-black border border-white/15 text-xs" />
             </div>
             <button type="submit" className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#00E676] text-[#050505] text-xs font-extrabold">
               <Check className="w-3.5 h-3.5" /> Enregistrer

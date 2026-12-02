@@ -3,7 +3,7 @@ export const mapSettingsFromDb = (row) =>
     ? {
         salonName: row.salon_name ?? row.salonName ?? 'H BARBER',
         location: row.location ?? 'Hydra, Alger • 4.7 ★',
-        whatsapp: row.whatsapp ?? '+213666627098'
+        whatsapp: row.whatsapp ?? '+21320068346'
       }
     : null;
 

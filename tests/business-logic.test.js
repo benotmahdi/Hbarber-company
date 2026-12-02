@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   normalizePhone,
   isValidPhone,
+  formatLocalPhoneDisplay,
   normalizeUsername,
   isValidUsername,
   buildStaffAuthEmail,
@@ -31,7 +32,10 @@ import {
 test('Phone normalization and validation handle Algerian formats and reject malformed numbers', () => {
   assert.equal(normalizePhone('0555 12 34 56'), '+213555123456');
   assert.equal(normalizePhone('00213 666 62 70 98'), '+213666627098');
+  assert.equal(normalizePhone('020068346'), '+21320068346');
+  assert.equal(formatLocalPhoneDisplay('020068346'), '020 06 83 46');
   assert.equal(isValidPhone('0555123456'), true);
+  assert.equal(isValidPhone('020068346'), true);
   assert.equal(isValidPhone('+213770123456'), true);
   assert.equal(isValidPhone('002130555112233'), false);
   assert.equal(isValidPhone('0000000000'), false);

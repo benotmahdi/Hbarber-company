@@ -20,15 +20,30 @@ export const normalizePhone = (raw) => {
   if (d.startsWith('00213')) return `+213${d.slice(5)}`;
   if (d.startsWith('213')) return `+213${d.slice(3)}`;
   if (d.startsWith('0') && d.length === 10) return `+213${d.slice(1)}`;
+  if (/^0[2-4]\d{7}$/.test(d)) return `+213${d.slice(1)}`;
   if (d.length === 9 && /^[567]/.test(d)) return `+213${d}`;
+  if (/^[2-4]\d{7}$/.test(d)) return `+213${d}`;
   return `+${d}`;
 };
 
 export const isValidPhone = (raw) => {
   const n = normalizePhone(raw);
   if (!n || /^\+(\d)\1+$/.test(n)) return false;
-  if (n.startsWith('+213')) return /^\+213[567]\d{8}$/.test(n);
+  if (n.startsWith('+213')) return /^\+213(?:[567]\d{8}|[2-4]\d{7})$/.test(n);
   return /^\+[1-9]\d{7,14}$/.test(n);
+};
+
+export const formatLocalPhoneDisplay = (raw) => {
+  const n = normalizePhone(raw);
+  if (/^\+213[2-4]\d{7}$/.test(n)) {
+    const rest = n.slice(4);
+    return `0${rest.slice(0, 2)} ${rest.slice(2, 4)} ${rest.slice(4, 6)} ${rest.slice(6, 8)}`;
+  }
+  if (/^\+213[567]\d{8}$/.test(n)) {
+    const rest = n.slice(4);
+    return `0${rest.slice(0, 3)} ${rest.slice(3, 5)} ${rest.slice(5, 7)} ${rest.slice(7, 9)}`;
+  }
+  return n || cleanText(raw, 30);
 };
 
 export const USERNAME_REGEX = /^[a-z0-9._-]{3,32}$/;
@@ -378,5 +393,5 @@ export const INITIAL_BANNERS = [
 export const DEFAULT_PUBLIC_SETTINGS = {
   salonName: 'H BARBER',
   location: 'Hydra, Alger • 4.7 ★',
-  whatsapp: '+213666627098'
+  whatsapp: '+21320068346'
 };

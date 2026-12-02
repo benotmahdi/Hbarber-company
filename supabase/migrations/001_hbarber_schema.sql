@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS public.public_settings (
   id text NOT NULL DEFAULT 'main',
   salon_name text NOT NULL CHECK (char_length(salon_name) BETWEEN 1 AND 80),
   location text NOT NULL DEFAULT '' CHECK (char_length(location) <= 100),
-  whatsapp text NOT NULL DEFAULT '+213666627098' CHECK (char_length(whatsapp) <= 30),
+  whatsapp text NOT NULL DEFAULT '+21320068346' CHECK (char_length(whatsapp) <= 30),
   updated_at bigint NOT NULL DEFAULT ((extract(epoch FROM now()) * 1000)::bigint),
   PRIMARY KEY (tenant_id, id)
 );
@@ -285,7 +285,9 @@ BEGIN
   IF left(v_d, 5) = '00213' THEN RETURN '+213' || substr(v_d, 6); END IF;
   IF left(v_d, 3) = '213' THEN RETURN '+213' || substr(v_d, 4); END IF;
   IF left(v_d, 1) = '0' AND length(v_d) = 10 THEN RETURN '+213' || substr(v_d, 2); END IF;
+  IF v_d ~ '^0[2-4]\d{7}$' THEN RETURN '+213' || substr(v_d, 2); END IF;
   IF length(v_d) = 9 AND v_d ~ '^[567]' THEN RETURN '+213' || v_d; END IF;
+  IF v_d ~ '^[2-4]\d{7}$' THEN RETURN '+213' || v_d; END IF;
   RETURN '+' || v_d;
 END;
 $$;
@@ -299,7 +301,7 @@ DECLARE
   v_n text := public.normalize_phone(p_raw);
 BEGIN
   IF v_n = '' OR v_n ~ '^\+(\d)\1+$' THEN RETURN false; END IF;
-  IF left(v_n, 4) = '+213' THEN RETURN v_n ~ '^\+213[567]\d{8}$'; END IF;
+  IF left(v_n, 4) = '+213' THEN RETURN v_n ~ '^\+213(?:[567]\d{8}|[2-4]\d{7})$'; END IF;
   RETURN v_n ~ '^\+[1-9]\d{7,14}$';
 END;
 $$;
@@ -1364,7 +1366,7 @@ VALUES
 ON CONFLICT (hostname) DO NOTHING;
 
 INSERT INTO public.public_settings (tenant_id, id, salon_name, location, whatsapp)
-VALUES ('hbarber', 'main', 'H BARBER', 'Hydra, Alger • 4.7 ★', '+213666627098')
+VALUES ('hbarber', 'main', 'H BARBER', 'Hydra, Alger • 4.7 ★', '+21320068346')
 ON CONFLICT (tenant_id, id) DO NOTHING;
 
 INSERT INTO public.services (tenant_id, id, name, name_ar, name_en, category, duration, price, comm_rate, active, sort_order)

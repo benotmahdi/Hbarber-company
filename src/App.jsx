@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
-import { Lock } from 'lucide-react';
+import { Lock, Phone } from 'lucide-react';
 import { ErrorBoundary, HBarberLogo } from './components/shared/CommonUI.jsx';
 import ClientBookingFlow from './components/client/ClientBookingFlow.jsx';
 import MyBookingsView from './components/client/MyBookingsView.jsx';
@@ -14,6 +14,7 @@ import {
   buildNext14Days,
   calculateBookingTotals,
   cleanText,
+  formatLocalPhoneDisplay,
   getTimeBuckets,
   isPastTimeSlot,
   isValidPhone,
@@ -518,7 +519,7 @@ export default function App() {
     const cleanSettings = {
       salonName: cleanText(nextSettings.salonName, 80) || 'H BARBER',
       location: cleanText(nextSettings.location, 100),
-      whatsapp: normalizePhone(nextSettings.whatsapp) || '+213666627098'
+      whatsapp: normalizePhone(nextSettings.whatsapp) || '+21320068346'
     };
     try {
       await savePublicSettingsRow(tenantId, cleanSettings);
@@ -720,15 +721,27 @@ export default function App() {
           )}
         </div>
 
-        <footer className={`py-6 border-t border-white/10 text-center ${view === 'client' && step >= 1 && step <= 2 && selectedServiceObjs.length > 0 ? 'pb-28' : ''}`}>
-          <a
-            href={ECHO_URL}
-            target="_blank"
-            rel="noreferrer"
-            className="text-xs font-bold text-neutral-400 hover:text-[#00E676]"
-          >
-            {t.madeByEcho}
-          </a>
+        <footer className={`py-6 border-t border-white/10 text-center space-y-2 ${view === 'client' && step >= 1 && step <= 2 && selectedServiceObjs.length > 0 ? 'pb-28' : ''}`}>
+          <div className="flex flex-wrap items-center justify-center gap-3 text-xs text-neutral-300">
+            <a
+              href={`tel:${normalizePhone(salonConfig.whatsapp || '+21320068346')}`}
+              dir="ltr"
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/5 border border-white/10 hover:border-[#00E676] hover:text-[#00E676] font-bold transition-colors"
+            >
+              <Phone className="w-3.5 h-3.5 text-[#00E676]" />
+              {formatLocalPhoneDisplay(salonConfig.whatsapp || '+21320068346')}
+            </a>
+          </div>
+          <div>
+            <a
+              href={ECHO_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="text-xs font-bold text-neutral-400 hover:text-[#00E676]"
+            >
+              {t.madeByEcho}
+            </a>
+          </div>
         </footer>
       </div>
     </ErrorBoundary>

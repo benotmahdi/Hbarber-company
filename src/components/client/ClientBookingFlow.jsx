@@ -117,7 +117,7 @@ export default function ClientBookingFlow({
 
   const buildWhatsappHref = () => {
     if (!latestTicket) return '#';
-    const digits = normalizePhone(salonConfig.whatsapp || '+213666627098').replace(/\D/g, '');
+    const digits = normalizePhone(salonConfig.whatsapp || '+21320068346').replace(/\D/g, '');
     const text = `Salam ${salonConfig.salonName}, réservation confirmée !\nTicket: ${latestTicket.id}\nClient: ${latestTicket.clientName}\nDate: ${latestTicket.dateLabel || latestTicket.dateId} à ${latestTicket.time}\nBarbier: ${latestTicket.barberName}\nTotal: ${formatPrice(latestTicket.totalPrice, t.locale)} DZD`;
     return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`;
   };
