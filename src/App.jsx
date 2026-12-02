@@ -1,0 +1,736 @@
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import { Lock } from 'lucide-react';
+import { ErrorBoundary, HBarberLogo } from './components/shared/CommonUI.jsx';
+import ClientBookingFlow from './components/client/ClientBookingFlow.jsx';
+import MyBookingsView from './components/client/MyBookingsView.jsx';
+import { I18N } from './utils/i18n.js';
+import {
+  DEFAULT_PUBLIC_SETTINGS,
+  ECHO_URL,
+  INITIAL_BANNERS,
+  INITIAL_PRODUCTS,
+  INITIAL_SERVICES,
+  INITIAL_STAFF,
+  buildNext14Days,
+  calculateBookingTotals,
+  cleanText,
+  getTimeBuckets,
+  isPastTimeSlot,
+  isValidPhone,
+  isWithinBusinessHours,
+  normalizePhone
+} from './utils/salon.js';
+import {
+  adjustProductStockRpc,
+  cancelReservationRpc,
+  completePaidCheckoutRpc,
+  createReservationRpc,
+  deleteCatalogRow,
+  fetchStaffProfile,
+  isSupabaseConfigured,
+  loadPublicCatalogTable,
+  loadStaffTable,
+  lookupReservationRpc,
+  manageStaffAccountEdge,
+  rescheduleReservationRpc,
+  resolveStaffLoginEmailRpc,
+  resolveTenantIdFromHost,
+  savePublicSettingsRow,
+  subscribePublicCatalog,
+  subscribeStaffData,
+  supabase,
+  updateReservationStatusRpc,
+  upsertCatalogRow
+} from './supabase/client.js';
+
+const AdminDashboard = lazy(() => import('./components/admin/AdminDashboard.jsx'));
+
+function getInitialViewFromPath() {
+  if (typeof window === 'undefined') return 'client';
+  const p = window.location.pathname.replace(/\/+$/, '').toLowerCase() || '/';
+  if (p === '/admin' || p.startsWith('/admin/')) return 'admin';
+  if (p === '/mes-rdv' || p === '/my-bookings') return 'myBookings';
+  return 'client';
+}
+
+function getPathForView(v) {
+  if (v === 'admin') return '/admin';
+  if (v === 'myBookings') return '/mes-rdv';
+  return '/';
+}
+
+export default function App() {
+  const [lang, setLang] = useState('fr');
+  const t = I18N[lang] || I18N.fr;
+  const [view, setView] = useState(getInitialViewFromPath);
+  const [step, setStep] = useState(1);
+  const [selectedCategory, setSelectedCategory] = useState('ALL');
+  const [toast, setToast] = useState(null);
+  const [tenantId, setTenantId] = useState((import.meta.env.VITE_TENANT_ID || 'hbarber').toLowerCase());
+
+  const [services, setServices] = useState(() => (isSupabaseConfigured ? [] : INITIAL_SERVICES));
+  const [staff, setStaff] = useState(() => (isSupabaseConfigured ? [] : INITIAL_STAFF));
+  const [products, setProducts] = useState(() => (isSupabaseConfigured ? [] : INITIAL_PRODUCTS));
+  const [banners, setBanners] = useState(() => (isSupabaseConfigured ? [] : INITIAL_BANNERS));
+  const [salonConfig, setSalonConfig] = useState(DEFAULT_PUBLIC_SETTINGS);
+  const [reservations, setReservations] = useState([]);
+  const [transactions, setTransactions] = useState([]);
+  const [slotAvailability, setSlotAvailability] = useState([]);
+  const [staffAccounts, setStaffAccounts] = useState([]);
+  const [auditLogs, setAuditLogs] = useState([]);
+
+  const days14 = useMemo(() => buildNext14Days(t.locale), [t.locale]);
+  const firstOpen = useMemo(() => (days14.find((d) => !d.isClosed) || days14[0])?.id || '', [days14]);
+  const [booking, setBooking] = useState({
+    serviceIds: [],
+    productMap: {},
+    appliedBannerId: null,
+    barberId: 'ANY',
+    dateId: '',
+    time: '',
+    clientName: '',
+    clientPhone: ''
+  });
+  const [submittingBooking, setSubmittingBooking] = useState(false);
+  const [latestTicket, setLatestTicket] = useState(null);
+  const [verifiedBookings, setVerifiedBookings] = useState([]);
+  const [activeAdmin, setActiveAdmin] = useState(null);
+  const [adminTab, setAdminTab] = useState('overview');
+
+  const notify = useCallback((msg, type = 'success') => setToast({ msg, type }), []);
+
+  const navigateTo = useCallback((nextView) => {
+    setView(nextView);
+    if (typeof window === 'undefined') return;
+    const targetPath = getPathForView(nextView);
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState({ view: nextView }, '', targetPath);
+    }
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    document.documentElement.dir = t.dir;
+  }, [lang, t.dir]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onPopState = () => setView(getInitialViewFromPath());
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const id = setTimeout(() => setToast(null), 3200);
+    return () => clearTimeout(id);
+  }, [toast]);
+
+  useEffect(() => {
+    if (!booking.dateId && firstOpen) {
+      setBooking((p) => ({ ...p, dateId: firstOpen }));
+    }
+  }, [firstOpen, booking.dateId]);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured) return;
+    let cancelled = false;
+    resolveTenantIdFromHost().then((id) => {
+      if (!cancelled && id) setTenantId(id);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured || !tenantId) return;
+    return subscribePublicCatalog(tenantId, {
+      onSettings: (cfg) => setSalonConfig((prev) => ({ ...prev, ...cfg })),
+      onServices: setServices,
+      onStaff: setStaff,
+      onProducts: setProducts,
+      onBanners: setBanners,
+      onSlotAvailability: setSlotAvailability
+    });
+  }, [tenantId]);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase) return;
+    let cancelled = false;
+    const syncSession = async (session) => {
+      if (!session?.user) {
+        if (!cancelled) setActiveAdmin(null);
+        return;
+      }
+      try {
+        const profile = await fetchStaffProfile(session.user.id, tenantId);
+        if (!cancelled) setActiveAdmin(profile);
+      } catch {
+        if (!cancelled) setActiveAdmin(null);
+      }
+    };
+    supabase.auth.getSession().then(({ data }) => syncSession(data?.session));
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      Promise.resolve().then(() => syncSession(session));
+    });
+    return () => {
+      cancelled = true;
+      subscription?.unsubscribe();
+    };
+  }, [tenantId]);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured || !activeAdmin || !tenantId) {
+      setReservations([]);
+      setTransactions([]);
+      setStaffAccounts([]);
+      setAuditLogs([]);
+      return;
+    }
+    return subscribeStaffData(tenantId, activeAdmin.role, {
+      onReservations: setReservations,
+      onTransactions: setTransactions,
+      onStaffAccounts: setStaffAccounts,
+      onAuditLogs: setAuditLogs
+    });
+  }, [activeAdmin, tenantId]);
+
+  const activeServices = useMemo(() => services.filter((s) => s.active !== false), [services]);
+  const activeBarbers = useMemo(() => staff.filter((b) => b.active !== false), [staff]);
+  const activeBanners = useMemo(() => banners.filter((b) => b.active !== false), [banners]);
+
+  const selectedServiceObjs = useMemo(
+    () => booking.serviceIds.map((id) => services.find((s) => s.id === id)).filter(Boolean),
+    [booking.serviceIds, services]
+  );
+
+  const selectedProductObjs = useMemo(
+    () =>
+      Object.entries(booking.productMap || {})
+        .map(([id, qty]) => {
+          const prod = products.find((p) => p.id === id);
+          if (!prod || Number(prod.stock || 0) <= 0 || qty <= 0) return null;
+          return { ...prod, qty: Math.min(Number(prod.stock), Number(qty)) };
+        })
+        .filter(Boolean),
+    [booking.productMap, products]
+  );
+
+  const appliedBanner = useMemo(
+    () => activeBanners.find((b) => b.id === booking.appliedBannerId) || null,
+    [activeBanners, booking.appliedBannerId]
+  );
+
+  const totals = useMemo(
+    () =>
+      calculateBookingTotals({
+        serviceObjs: selectedServiceObjs,
+        productObjs: selectedProductObjs,
+        appliedBanner
+      }),
+    [selectedServiceObjs, selectedProductObjs, appliedBanner]
+  );
+
+  const selectedDay = days14.find((d) => d.id === booking.dateId) || days14[0];
+
+  const slotAvailabilitySet = useMemo(() => {
+    const s = new Set();
+    slotAvailability.forEach((docItem) => {
+      if (docItem.status === 'active') s.add(`${docItem.barberId}_${docItem.dateId}_${docItem.bucket}`);
+    });
+    return s;
+  }, [slotAvailability]);
+
+  const isSlotBlocked = useCallback(
+    (dateId, slot, barberId, excludeResId = null, customDur = null) => {
+      const dur = customDur || totals.dur;
+      if (!dateId || !slot || isPastTimeSlot(dateId, slot)) return true;
+      const dObj = days14.find((d) => d.id === dateId);
+      if (!dObj || !isWithinBusinessHours(dObj.dayOfWeek, slot, dur)) return true;
+
+      const buckets = getTimeBuckets(slot, dur);
+      const ownRes = excludeResId
+        ? verifiedBookings.find((x) => x.id === excludeResId) || reservations.find((x) => x.id === excludeResId)
+        : null;
+      const ownBuckets = new Set(ownRes?.slotBuckets || (ownRes ? getTimeBuckets(ownRes.time, ownRes.totalDuration || 30) : []));
+      const checkBarberBusy = (bId) =>
+        buckets.some((bk) => {
+          if (ownRes && ownRes.barberId === bId && ownRes.dateId === dateId && ownBuckets.has(bk)) return false;
+          return slotAvailabilitySet.has(`${bId}_${dateId}_${bk}`);
+        });
+      if (barberId === 'ANY') {
+        return activeBarbers.length === 0 || activeBarbers.every((b) => checkBarberBusy(b.id));
+      }
+      return checkBarberBusy(barberId);
+    },
+    [totals.dur, days14, slotAvailabilitySet, verifiedBookings, reservations, activeBarbers]
+  );
+
+  const submitBooking = async (e) => {
+    e.preventDefault();
+    const name = cleanText(booking.clientName, 80);
+    if (name.length < 2 || !isValidPhone(booking.clientPhone) || !selectedServiceObjs.length || !booking.time) {
+      notify('Vérifiez vos informations.', 'error');
+      return;
+    }
+    if (!isSupabaseConfigured) {
+      notify(t.serviceUnavailable, 'error');
+      return;
+    }
+
+    setSubmittingBooking(true);
+    try {
+      const res = await createReservationRpc(tenantId, {
+        clientName: name,
+        clientPhone: normalizePhone(booking.clientPhone),
+        dateId: selectedDay.id,
+        time: booking.time,
+        barberId: booking.barberId,
+        serviceIds: selectedServiceObjs.map((s) => s.id),
+        bannerId: appliedBanner?.id || '',
+        productItems: selectedProductObjs.map((p) => ({ id: p.id, qty: p.qty }))
+      });
+      const ticketObj = {
+        ...res,
+        id: res.ticketCode,
+        dateLabel: `${selectedDay.weekdayLong} ${selectedDay.dayNum} ${selectedDay.monthShort}`,
+        clientPhone: normalizePhone(booking.clientPhone)
+      };
+      setVerifiedBookings((prev) => [ticketObj, ...prev.filter((x) => x.id !== ticketObj.id)]);
+      setLatestTicket(ticketObj);
+      setStep(4);
+      loadPublicCatalogTable(tenantId, 'slot_availability', { onSlotAvailability: setSlotAvailability });
+      if (activeAdmin) loadStaffTable(tenantId, 'reservations', { onReservations: setReservations });
+      notify(t.bookingConfirmed);
+    } catch (err) {
+      notify(err?.message || 'Erreur lors de la réservation.', 'error');
+    } finally {
+      setSubmittingBooking(false);
+    }
+  };
+
+  const handleLookupBooking = async ({ ticketCode = '', phone = '' }) => {
+    if (!ticketCode && !phone) {
+      notify(t.lookupEmptyError, 'error');
+      return;
+    }
+    if (!isSupabaseConfigured) {
+      notify(t.serviceUnavailable, 'error');
+      return;
+    }
+    try {
+      const res = await lookupReservationRpc(tenantId, {
+        ...(ticketCode ? { ticketCode } : {}),
+        ...(phone ? { phone } : {})
+      });
+      const list = (Array.isArray(res?.bookings) ? res.bookings : [res]).filter(Boolean);
+      const items = list.map((item) => ({
+        ...item,
+        id: item.ticketCode,
+        ...(phone ? { clientPhone: phone } : {})
+      }));
+      setVerifiedBookings((prev) => {
+        const ids = new Set(items.map((x) => x.id));
+        return [...items, ...prev.filter((x) => !ids.has(x.id))];
+      });
+      notify(items.length > 1 ? `${items.length} ${t.bookingsFound}` : t.bookingFound);
+    } catch {
+      notify(t.noBookingsFound, 'error');
+    }
+  };
+
+  const handleCancelBooking = async (res, asStaff = false) => {
+    if (!isSupabaseConfigured) return;
+    try {
+      await cancelReservationRpc(tenantId, {
+        ticketCode: res.id,
+        ...(!asStaff && res.clientPhone ? { phone: res.clientPhone } : {})
+      });
+      setVerifiedBookings((prev) =>
+        prev.map((x) => (x.id === res.id ? { ...x, status: 'cancelled' } : x))
+      );
+      loadPublicCatalogTable(tenantId, 'slot_availability', { onSlotAvailability: setSlotAvailability });
+      if (activeAdmin) loadStaffTable(tenantId, 'reservations', { onReservations: setReservations });
+      notify('Rendez-vous annulé.');
+    } catch (err) {
+      notify(err?.message || 'Annulation impossible.', 'error');
+    }
+  };
+
+  const handleRescheduleBooking = async (res, { newDateId, newTime, newBarberId }) => {
+    if (!isSupabaseConfigured) return;
+    const dayObj = days14.find((d) => d.id === newDateId);
+    const barberObj = activeBarbers.find((b) => b.id === newBarberId);
+    try {
+      const updated = await rescheduleReservationRpc(tenantId, {
+        ticketCode: res.id,
+        ...(res.clientPhone ? { phone: res.clientPhone } : {}),
+        newDateId,
+        newTime,
+        newBarberId
+      });
+      const nextLabel = dayObj ? `${dayObj.weekdayLong} ${dayObj.dayNum} ${dayObj.monthShort}` : newDateId;
+      setVerifiedBookings((prev) =>
+        prev.map((x) =>
+          x.id === res.id
+            ? {
+                ...x,
+                dateId: updated.dateId,
+                dateLabel: nextLabel,
+                time: updated.time,
+                barberId: updated.barberId,
+                barberName: updated.barberName || barberObj?.name || x.barberName
+              }
+            : x
+        )
+      );
+      loadPublicCatalogTable(tenantId, 'slot_availability', { onSlotAvailability: setSlotAvailability });
+      if (activeAdmin) loadStaffTable(tenantId, 'reservations', { onReservations: setReservations });
+      notify('Horaire mis à jour.');
+    } catch (err) {
+      notify(err?.message || 'Reprogrammation impossible.', 'error');
+    }
+  };
+
+  const handleUpdateStatus = async (res, status) => {
+    if (!isSupabaseConfigured) return;
+    try {
+      await updateReservationStatusRpc(tenantId, { reservationId: res.id, status });
+      loadPublicCatalogTable(tenantId, 'slot_availability', { onSlotAvailability: setSlotAvailability });
+      loadStaffTable(tenantId, 'reservations', { onReservations: setReservations });
+      notify('Statut mis à jour.');
+    } catch (err) {
+      notify(err?.message || 'Erreur statut.', 'error');
+    }
+  };
+
+  const handleCompletePaidCheckout = async ({ reservation, soldItems, markCompleted }) => {
+    if (!isSupabaseConfigured) return;
+    try {
+      await completePaidCheckoutRpc(tenantId, {
+        reservationId: reservation.id,
+        soldItems,
+        markCompleted
+      });
+      loadPublicCatalogTable(tenantId, 'products', { onProducts: setProducts });
+      loadStaffTable(tenantId, 'reservations', { onReservations: setReservations });
+      loadStaffTable(tenantId, 'transactions', { onTransactions: setTransactions });
+      notify(t.paidBadge);
+    } catch (err) {
+      notify(err?.message || 'Erreur encaissement.', 'error');
+    }
+  };
+
+  const handleStaffLogin = async ({ username, password }) => {
+    if (!isSupabaseConfigured || !supabase) {
+      notify(t.authUnavailable, 'error');
+      return { ok: false, error: t.authUnavailable };
+    }
+    const cleanUser = cleanText(username, 64).trim().replace(/^@/, '').toLowerCase();
+    if (!cleanUser || !password) {
+      notify('Identifiants invalides.', 'error');
+      return { ok: false, error: 'Identifiants invalides.' };
+    }
+    try {
+      const authEmail = cleanUser.includes('@')
+        ? cleanUser
+        : await resolveStaffLoginEmailRpc(tenantId, cleanUser);
+      if (!authEmail) {
+        notify('Identifiants invalides.', 'error');
+        return { ok: false, error: 'Identifiants invalides.' };
+      }
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: authEmail,
+        password
+      });
+      if (error || !data?.user) {
+        notify('Identifiants invalides.', 'error');
+        return { ok: false, error: 'Identifiants invalides.' };
+      }
+      const profile = await fetchStaffProfile(data.user.id, tenantId);
+      if (!profile) {
+        await supabase.auth.signOut();
+        notify('Compte non autorisé pour ce salon.', 'error');
+        return { ok: false, error: 'Compte non autorisé pour ce salon.' };
+      }
+      setActiveAdmin(profile);
+      setAdminTab('overview');
+      notify('Connexion réussie.');
+      return { ok: true };
+    } catch (err) {
+      const msg = err?.message || 'Identifiants invalides.';
+      notify(msg, 'error');
+      return { ok: false, error: msg };
+    }
+  };
+
+  const handleLogout = async () => {
+    if (isSupabaseConfigured && supabase) await supabase.auth.signOut();
+    setActiveAdmin(null);
+  };
+
+  const upsertCatalogItem = async (tableName, item, prefix) => {
+    if (!isSupabaseConfigured) return;
+    const id = item.id || `${prefix}-${Date.now()}`;
+    try {
+      await upsertCatalogRow(tableName, tenantId, { ...item, id });
+      loadPublicCatalogTable(tenantId, tableName, {
+        onServices: setServices,
+        onStaff: setStaff,
+        onProducts: setProducts,
+        onBanners: setBanners
+      });
+      notify('Enregistré.');
+    } catch (err) {
+      notify(err?.message || 'Enregistrement refusé.', 'error');
+    }
+  };
+
+  const deleteCatalogItem = async (tableName, id) => {
+    if (!isSupabaseConfigured) return;
+    try {
+      await deleteCatalogRow(tableName, tenantId, id);
+      loadPublicCatalogTable(tenantId, tableName, {
+        onServices: setServices,
+        onStaff: setStaff,
+        onProducts: setProducts,
+        onBanners: setBanners
+      });
+      notify('Supprimé.');
+    } catch (err) {
+      notify(err?.message || 'Suppression refusée.', 'error');
+    }
+  };
+
+  const handleAdjustStock = async (prod, delta) => {
+    if (!isSupabaseConfigured) return;
+    try {
+      await adjustProductStockRpc(tenantId, prod.id, delta);
+      loadPublicCatalogTable(tenantId, 'products', { onProducts: setProducts });
+    } catch (err) {
+      notify(err?.message || 'Mise à jour stock refusée.', 'error');
+    }
+  };
+
+  const handleSaveSettings = async (nextSettings) => {
+    if (!isSupabaseConfigured) return;
+    const cleanSettings = {
+      salonName: cleanText(nextSettings.salonName, 80) || 'H BARBER',
+      location: cleanText(nextSettings.location, 100),
+      whatsapp: normalizePhone(nextSettings.whatsapp) || '+213666627098'
+    };
+    try {
+      await savePublicSettingsRow(tenantId, cleanSettings);
+      setSalonConfig((prev) => ({ ...prev, ...cleanSettings }));
+      notify('Paramètres enregistrés.');
+    } catch (err) {
+      notify(err?.message || 'Enregistrement refusé.', 'error');
+    }
+  };
+
+  const handleManageStaffAccount = async (payload) => {
+    if (!isSupabaseConfigured) return;
+    try {
+      await manageStaffAccountEdge(tenantId, payload);
+      loadStaffTable(tenantId, 'staff_accounts', { onStaffAccounts: setStaffAccounts });
+      loadStaffTable(tenantId, 'security_audit_logs', { onAuditLogs: setAuditLogs });
+      notify('Compte staff mis à jour.');
+    } catch (err) {
+      notify(err?.message || 'Opération refusée.', 'error');
+    }
+  };
+
+  const resetBookingFlow = () => {
+    setBooking({
+      serviceIds: [],
+      productMap: {},
+      appliedBannerId: null,
+      barberId: 'ANY',
+      dateId: firstOpen,
+      time: '',
+      clientName: '',
+      clientPhone: ''
+    });
+    setLatestTicket(null);
+    setStep(1);
+  };
+
+  return (
+    <ErrorBoundary>
+      <div dir={t.dir} className="min-h-screen bg-[#050505] text-white flex flex-col">
+        {toast && (
+          <div
+            role="status"
+            className={`fixed bottom-24 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-2xl border text-xs font-bold pointer-events-none shadow-xl ${
+              toast.type === 'error'
+                ? 'bg-red-950/95 border-red-500/40 text-red-100'
+                : 'bg-emerald-950/95 border-emerald-500/40 text-emerald-100'
+            }`}
+          >
+            {toast.msg}
+          </div>
+        )}
+
+        <header className="sticky top-0 z-40 bg-[#050505]/90 backdrop-blur-xl border-b border-white/10">
+          <div className="max-w-5xl mx-auto px-2.5 sm:px-4 h-16 flex items-center justify-between gap-1.5 sm:gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                navigateTo('client');
+                setStep(1);
+              }}
+              className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink-0"
+            >
+              <HBarberLogo />
+              <div className="text-start">
+                <div className="font-display text-xs sm:text-base font-extrabold whitespace-nowrap">
+                  {salonConfig.salonName}
+                </div>
+                <div className="text-[9px] sm:text-[11px] text-neutral-400 whitespace-nowrap">
+                  {t.tagline}
+                </div>
+              </div>
+            </button>
+
+            <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+              <div className="flex bg-white/5 border border-white/10 rounded-xl p-0.5 text-[10px] sm:text-[11px] font-bold">
+                {['fr', 'ar', 'en'].map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => setLang(c)}
+                    className={`px-1.5 sm:px-2 py-1 rounded-lg ${
+                      lang === c ? 'bg-[#00E676] text-[#050505]' : 'text-neutral-400'
+                    }`}
+                  >
+                    {c === 'ar' ? 'ع' : c.toUpperCase()}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => navigateTo(view === 'myBookings' ? 'client' : 'myBookings')}
+                className={`px-2 sm:px-3 py-1.5 rounded-xl border text-[10px] sm:text-xs font-bold whitespace-nowrap ${
+                  view === 'myBookings'
+                    ? 'bg-white/15 border-white/30 text-white'
+                    : 'bg-white/5 border-white/10 text-neutral-200'
+                }`}
+              >
+                {t.myBookings}
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateTo(view === 'admin' ? 'client' : 'admin')}
+                className="px-2 sm:px-3 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/35 text-[#00E676] text-[10px] sm:text-xs font-bold flex items-center gap-1 whitespace-nowrap"
+              >
+                <Lock className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0 hidden min-[400px]:inline" />
+                <span>{view === 'admin' ? t.backToSite : t.adminBtn}</span>
+              </button>
+            </div>
+          </div>
+        </header>
+
+        <div className="flex-1">
+          {view === 'client' && (
+            <ClientBookingFlow
+              t={t}
+              lang={lang}
+              step={step}
+              setStep={setStep}
+              salonConfig={salonConfig}
+              activeBanners={activeBanners}
+              activeBarbers={activeBarbers}
+              activeServices={activeServices}
+              products={products}
+              days14={days14}
+              selectedDay={selectedDay}
+              booking={booking}
+              setBooking={setBooking}
+              selectedCategory={selectedCategory}
+              setSelectedCategory={setSelectedCategory}
+              selectedServiceObjs={selectedServiceObjs}
+              selectedProductObjs={selectedProductObjs}
+              appliedBanner={appliedBanner}
+              totals={totals}
+              isSlotBlocked={isSlotBlocked}
+              submitBooking={submitBooking}
+              submittingBooking={submittingBooking}
+              latestTicket={latestTicket}
+              onResetBooking={resetBookingFlow}
+              onOpenMyBookings={() => navigateTo('myBookings')}
+            />
+          )}
+
+          {view === 'myBookings' && (
+            <MyBookingsView
+              t={t}
+              bookings={verifiedBookings}
+              days14={days14}
+              activeBarbers={activeBarbers}
+              isSlotBlocked={isSlotBlocked}
+              onLookup={handleLookupBooking}
+              onCancel={(r) => handleCancelBooking(r, false)}
+              onReschedule={handleRescheduleBooking}
+              onBack={() => navigateTo('client')}
+            />
+          )}
+
+          {view === 'admin' && (
+            <Suspense
+              fallback={
+                <div className="max-w-5xl mx-auto px-4 py-12 text-center text-xs text-neutral-400">
+                  Chargement du tableau de bord...
+                </div>
+              }
+            >
+              <AdminDashboard
+                t={t}
+                activeAdmin={activeAdmin}
+                adminTab={adminTab}
+                setAdminTab={setAdminTab}
+                onStaffLogin={handleStaffLogin}
+                onLogout={handleLogout}
+                reservations={reservations}
+                transactions={transactions}
+                services={services}
+                staff={staff}
+                products={products}
+                banners={banners}
+                salonConfig={salonConfig}
+                staffAccounts={staffAccounts}
+                auditLogs={auditLogs}
+                onUpdateStatus={handleUpdateStatus}
+                onCancelReservation={(r) => handleCancelBooking(r, true)}
+                onCompletePaidCheckout={handleCompletePaidCheckout}
+                onSaveService={(item) => upsertCatalogItem('services', item, 'srv')}
+                onDeleteService={(id) => deleteCatalogItem('services', id)}
+                onSaveBarber={(item) => upsertCatalogItem('staff', item, 'barber')}
+                onDeleteBarber={(id) => deleteCatalogItem('staff', id)}
+                onSaveProduct={(item) => upsertCatalogItem('products', item, 'prod')}
+                onAdjustStock={handleAdjustStock}
+                onDeleteProduct={(id) => deleteCatalogItem('products', id)}
+                onSaveBanner={(item) => upsertCatalogItem('banners', item, 'ad')}
+                onDeleteBanner={(id) => deleteCatalogItem('banners', id)}
+                onSaveSettings={handleSaveSettings}
+                onManageStaffAccount={handleManageStaffAccount}
+                notify={notify}
+              />
+            </Suspense>
+          )}
+        </div>
+
+        <footer className={`py-6 border-t border-white/10 text-center ${view === 'client' && step >= 1 && step <= 2 && selectedServiceObjs.length > 0 ? 'pb-28' : ''}`}>
+          <a
+            href={ECHO_URL}
+            target="_blank"
+            rel="noreferrer"
+            className="text-xs font-bold text-neutral-400 hover:text-[#00E676]"
+          >
+            {t.madeByEcho}
+          </a>
+        </footer>
+      </div>
+    </ErrorBoundary>
+  );
+}
