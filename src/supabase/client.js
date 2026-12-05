@@ -5,6 +5,7 @@ import {
   mapBannerToDb,
   mapProductFromDb,
   mapProductToDb,
+  mapPushSubscriptionFromDb,
   mapReservationFromDb,
   mapServiceFromDb,
   mapServiceToDb,
@@ -200,6 +201,13 @@ export async function loadStaffTable(tenantId, table, setters) {
       .order('created_at', { ascending: false })
       .limit(100);
     if (data) setters.onAuditLogs?.(data.map(mapAuditLogFromDb));
+  } else if (table === 'push_subscriptions') {
+    const { data, error } = await supabase
+      .from('push_subscriptions')
+      .select('id, tenant_id, uid, role, endpoint, device_label, active, created_at, updated_at')
+      .eq('tenant_id', tenantId)
+      .order('updated_at', { ascending: false });
+    if (!error && data) setters.onPushSubscriptions?.(data.map(mapPushSubscriptionFromDb));
   }
 }
 
@@ -207,7 +215,7 @@ export function subscribeStaffData(tenantId, role, setters) {
   if (!supabase || !tenantId || !role) return () => {};
   const tables = ['reservations', 'transactions'];
   if (role === 'owner') {
-    tables.push('staff_accounts', 'security_audit_logs');
+    tables.push('staff_accounts', 'security_audit_logs', 'push_subscriptions');
   }
   Promise.all(tables.map((t) => loadStaffTable(tenantId, t, setters)));
 
@@ -216,14 +224,29 @@ export function subscribeStaffData(tenantId, role, setters) {
     channel.on(
       'postgres_changes',
       { event: '*', schema: 'public', table, filter: `tenant_id=eq.${tenantId}` },
-      () => {
+      (payload) => {
+        if (table === 'reservations' && payload?.eventType === 'INSERT' && payload?.new) {
+          setters.onNewReservation?.(mapReservationFromDb(payload.new));
+        }
         loadStaffTable(tenantId, table, setters);
       }
     );
   });
   channel.subscribe();
 
+  const onVisibility = () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      loadStaffTable(tenantId, 'reservations', setters);
+    }
+  };
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', onVisibility);
+  }
+
   return () => {
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', onVisibility);
+    }
     supabase.removeChannel(channel);
   };
 }
@@ -402,4 +425,64 @@ export async function toggleBarberAvailabilityRpc(tenantId, barber, nextActive) 
   }
 
   throwIfError(error, 'Mise à jour disponibilité refusée.');
+}
+
+export async function upsertPushSubscriptionRpc(tenantId, payload) {
+  if (!supabase) throw new Error('Supabase non configuré.');
+  const { data, error } = await supabase.rpc('upsert_push_subscription', {
+    p_tenant_id: tenantId,
+    p_endpoint: payload.endpoint,
+    p_p256dh: payload.p256dh,
+    p_auth: payload.auth,
+    p_device_label: payload.deviceLabel || 'Téléphone'
+  });
+  throwIfError(error, 'Impossible d’enregistrer cet appareil.');
+  return data;
+}
+
+export async function removePushSubscriptionRpc(tenantId, id) {
+  if (!supabase) throw new Error('Supabase non configuré.');
+  const { error } = await supabase.rpc('remove_push_subscription', {
+    p_tenant_id: tenantId,
+    p_id: id
+  });
+  throwIfError(error, 'Impossible de retirer cet appareil.');
+}
+
+export async function triggerBookingPushNotify(tenantId, ticketCode, clientPhone) {
+  if (typeof fetch !== 'function' || !ticketCode || !clientPhone) return null;
+  try {
+    const resp = await fetch('/api/notify-booking', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tenantId, ticketCode, clientPhone }),
+      keepalive: true
+    });
+    if (!resp.ok) return null;
+    return await resp.json().catch(() => null);
+  } catch {
+    return null;
+  }
+}
+
+export async function sendTestPushNotify(tenantId) {
+  if (!supabase || typeof fetch !== 'function') {
+    throw new Error('Service push indisponible.');
+  }
+  const { data } = await supabase.auth.getSession();
+  const token = data?.session?.access_token;
+  if (!token) throw new Error('Session expirée.');
+  const resp = await fetch('/api/notify-booking', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`
+    },
+    body: JSON.stringify({ tenantId, mode: 'test' })
+  });
+  const json = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    throw new Error(json?.error || 'Échec du test push.');
+  }
+  return json;
 }

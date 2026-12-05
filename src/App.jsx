@@ -1,9 +1,20 @@
-import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Lock, Phone } from 'lucide-react';
 import { ErrorBoundary, HBarberLogo } from './components/shared/CommonUI.jsx';
 import ClientBookingFlow from './components/client/ClientBookingFlow.jsx';
 import MyBookingsView from './components/client/MyBookingsView.jsx';
 import { I18N } from './utils/i18n.js';
+import {
+  VAPID_PUBLIC_KEY,
+  arrayBufferToBase64Url,
+  detectDeviceLabel,
+  ensureServiceWorkerRegistration,
+  formatBookingAlertSummary,
+  isStandalonePwa,
+  playBookingAlertChime,
+  showSystemBookingNotification,
+  urlBase64ToUint8Array
+} from './utils/notifications.js';
 import {
   DEFAULT_PUBLIC_SETTINGS,
   ECHO_URL,
@@ -38,16 +49,20 @@ import {
   logOwnPasswordChangeRpc,
   lookupReservationRpc,
   manageStaffAccountEdge,
+  removePushSubscriptionRpc,
   rescheduleReservationRpc,
   resolveStaffLoginEmailRpc,
   resolveTenantIdFromHost,
   savePublicSettingsRow,
+  sendTestPushNotify,
   subscribePublicCatalog,
   subscribeStaffData,
   supabase,
   toggleBarberAvailabilityRpc,
+  triggerBookingPushNotify,
   updateReservationStatusRpc,
-  upsertCatalogRow
+  upsertCatalogRow,
+  upsertPushSubscriptionRpc
 } from './supabase/client.js';
 
 const AdminDashboard = lazy(() => import('./components/admin/AdminDashboard.jsx'));
@@ -103,8 +118,64 @@ export default function App() {
   const [verifiedBookings, setVerifiedBookings] = useState([]);
   const [activeAdmin, setActiveAdmin] = useState(null);
   const [adminTab, setAdminTab] = useState('overview');
+  const [pushSubscriptions, setPushSubscriptions] = useState([]);
+  const [liveAlerts, setLiveAlerts] = useState([]);
+  const [soundEnabled, setSoundEnabled] = useState(() => {
+    try {
+      return typeof window !== 'undefined' && window.localStorage?.getItem('hb_sound_alerts') !== '0';
+    } catch {
+      return true;
+    }
+  });
+  const [notifPermission, setNotifPermission] = useState(() =>
+    typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported'
+  );
+  const [devicePushSubscribed, setDevicePushSubscribed] = useState(false);
+
+  const seenReservationIdsRef = useRef(new Set());
+  const reservationsSeededRef = useRef(false);
+  const sessionStartRef = useRef(Date.now());
+  const soundEnabledRef = useRef(soundEnabled);
+  const localeRef = useRef(t.locale);
+
+  useEffect(() => {
+    soundEnabledRef.current = soundEnabled;
+    try {
+      window.localStorage?.setItem('hb_sound_alerts', soundEnabled ? '1' : '0');
+    } catch {
+      // Ignore storage failures in private windows
+    }
+  }, [soundEnabled]);
+
+  useEffect(() => {
+    localeRef.current = t.locale;
+  }, [t.locale]);
 
   const notify = useCallback((msg, type = 'success') => setToast({ msg, type }), []);
+  const notifyRef = useRef(notify);
+  useEffect(() => {
+    notifyRef.current = notify;
+  }, [notify]);
+
+  const triggerLiveBookingAlert = useCallback((resObj) => {
+    if (!resObj?.id || seenReservationIdsRef.current.has(resObj.id)) return;
+    seenReservationIdsRef.current.add(resObj.id);
+    if (resObj.status !== 'confirmed') return;
+    const createdAt = Number(resObj.createdAt || 0);
+    if (createdAt > 0 && createdAt < sessionStartRef.current - 5 * 60 * 1000) return;
+
+    const summary = formatBookingAlertSummary(resObj, localeRef.current);
+    setLiveAlerts((prev) => [{ ...resObj, summary }, ...prev.filter((x) => x.id !== resObj.id)].slice(0, 8));
+    notifyRef.current(`${summary.title} • ${resObj.time || ''}`.trim());
+
+    if (soundEnabledRef.current) {
+      playBookingAlertChime();
+      if (typeof navigator !== 'undefined') {
+        navigator.vibrate?.([250, 120, 250]);
+      }
+    }
+    showSystemBookingNotification(summary, '/admin');
+  }, []);
 
   const navigateTo = useCallback((nextView) => {
     setView(nextView);
@@ -119,6 +190,14 @@ export default function App() {
     document.documentElement.lang = lang;
     document.documentElement.dir = t.dir;
   }, [lang, t.dir]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const manifestLink = document.getElementById('app-manifest');
+    if (manifestLink) {
+      manifestLink.setAttribute('href', view === 'admin' ? '/manifest-admin.webmanifest' : '/manifest.webmanifest');
+    }
+  }, [view]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -188,20 +267,57 @@ export default function App() {
   }, [tenantId]);
 
   useEffect(() => {
+    if (!activeAdmin || typeof window === 'undefined') return;
+    if ('Notification' in window) {
+      setNotifPermission(Notification.permission);
+    }
+    let cancelled = false;
+    ensureServiceWorkerRegistration().then((reg) =>
+      reg?.pushManager?.getSubscription?.().then((sub) => {
+        if (!cancelled) setDevicePushSubscribed(Boolean(sub));
+      })
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [activeAdmin]);
+
+  useEffect(() => {
+    seenReservationIdsRef.current = new Set();
+    reservationsSeededRef.current = false;
+    sessionStartRef.current = Date.now();
     if (!isSupabaseConfigured || !activeAdmin || !tenantId) {
       setReservations([]);
       setTransactions([]);
       setStaffAccounts([]);
       setAuditLogs([]);
+      setPushSubscriptions([]);
+      setLiveAlerts([]);
       return;
     }
     return subscribeStaffData(tenantId, activeAdmin.role, {
-      onReservations: setReservations,
+      onReservations: (rows) => {
+        setReservations(rows);
+        if (!reservationsSeededRef.current) {
+          rows.forEach((r) => seenReservationIdsRef.current.add(r.id));
+          reservationsSeededRef.current = true;
+          return;
+        }
+        rows.forEach((r) => {
+          if (!seenReservationIdsRef.current.has(r.id)) {
+            triggerLiveBookingAlert(r);
+          }
+        });
+      },
+      onNewReservation: (newRes) => {
+        triggerLiveBookingAlert(newRes);
+      },
       onTransactions: setTransactions,
       onStaffAccounts: setStaffAccounts,
-      onAuditLogs: setAuditLogs
+      onAuditLogs: setAuditLogs,
+      onPushSubscriptions: setPushSubscriptions
     });
-  }, [activeAdmin, tenantId]);
+  }, [activeAdmin, tenantId, triggerLiveBookingAlert]);
 
   const activeServices = useMemo(() => services.filter((s) => s.active !== false), [services]);
   const activeBarbers = useMemo(() => staff.filter((b) => b.active !== false), [staff]);
@@ -304,6 +420,7 @@ export default function App() {
         bannerId: appliedBanner?.id || '',
         productItems: selectedProductObjs.map((p) => ({ id: p.id, qty: p.qty }))
       });
+      triggerBookingPushNotify(tenantId, res.ticketCode, normalizePhone(booking.clientPhone));
       const ticketObj = {
         ...res,
         id: res.ticketCode,
@@ -644,6 +761,121 @@ export default function App() {
     }
   };
 
+  const handleToggleSound = () => {
+    setSoundEnabled((prev) => {
+      const next = !prev;
+      if (next) playBookingAlertChime();
+      return next;
+    });
+  };
+
+  const handleEnablePhoneNotifications = async () => {
+    if (soundEnabled) playBookingAlertChime();
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      setNotifPermission('unsupported');
+      notify('Ce navigateur ne supporte pas les notifications système.', 'error');
+      return;
+    }
+
+    const perm = await Notification.requestPermission();
+    setNotifPermission(perm);
+    if (perm !== 'granted') {
+      notify('Autorisation refusée. Activez les notifications dans les réglages du navigateur.', 'error');
+      return;
+    }
+
+    const reg = await ensureServiceWorkerRegistration();
+    let pushSaved = false;
+    if (VAPID_PUBLIC_KEY && reg?.pushManager && isSupabaseConfigured) {
+      try {
+        let sub = await reg.pushManager.getSubscription();
+        if (!sub) {
+          sub = await reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY)
+          });
+        }
+        const p256dh = arrayBufferToBase64Url(sub.getKey('p256dh'));
+        const auth = arrayBufferToBase64Url(sub.getKey('auth'));
+        if (activeAdmin?.role === 'owner' && p256dh && auth) {
+          await upsertPushSubscriptionRpc(tenantId, {
+            endpoint: sub.endpoint,
+            p256dh,
+            auth,
+            deviceLabel: detectDeviceLabel(navigator.userAgent, isStandalonePwa())
+          });
+          loadStaffTable(tenantId, 'push_subscriptions', { onPushSubscriptions: setPushSubscriptions });
+          setDevicePushSubscribed(true);
+          pushSaved = true;
+        }
+      } catch (err) {
+        const msg = String(err?.message || '');
+        if (msg.includes('upsert_push_subscription')) {
+          notify('Alertes navigateur activées. Exécutez 007_owner_push_notifications.sql dans Supabase pour le push écran verrouillé.', 'error');
+        } else {
+          notify(msg || 'Impossible d’enregistrer le push arrière-plan.', 'error');
+        }
+      }
+    }
+
+    await showSystemBookingNotification(
+      {
+        title: 'H BARBER — Alertes activées',
+        body: 'Vous recevrez une alerte sur cet appareil à chaque nouveau RDV.',
+        tag: 'hb-notif-enabled'
+      },
+      '/admin'
+    );
+    if (pushSaved) {
+      notify('Téléphone enregistré pour les notifications même écran verrouillé.');
+    } else if (!VAPID_PUBLIC_KEY) {
+      notify('Alertes sonores et navigateur activées sur cet appareil.');
+    }
+  };
+
+  const handleTestPhoneNotification = async () => {
+    if (soundEnabled) playBookingAlertChime();
+    if (typeof navigator !== 'undefined') navigator.vibrate?.([250, 120, 250]);
+    const localSent = await showSystemBookingNotification(
+      {
+        title: 'H BARBER — Test Alerte RDV',
+        body: 'Aperçu d’une notification de nouvelle réservation sur cet appareil.',
+        tag: 'hb-test-local'
+      },
+      '/admin'
+    );
+    if (activeAdmin?.role === 'owner' && devicePushSubscribed) {
+      try {
+        const res = await sendTestPushNotify(tenantId);
+        if (res?.configured === false) {
+          notify('Test local envoyé (VAPID serveur non encore configuré sur Vercel).');
+          return;
+        }
+        notify(`Push envoyé vers ${res?.sent || 0} téléphone(s) enregistré(s).`);
+        return;
+      } catch (err) {
+        notify(err?.message || 'Test serveur échoué.', 'error');
+        return;
+      }
+    }
+    if (localSent) {
+      notify('Notification de test affichée.');
+    } else {
+      notify('Test sonore déclenché. Activez les alertes pour afficher les bannières.');
+    }
+  };
+
+  const handleRemovePushSubscription = async (id) => {
+    if (!isSupabaseConfigured || !id) return;
+    try {
+      await removePushSubscriptionRpc(tenantId, id);
+      loadStaffTable(tenantId, 'push_subscriptions', { onPushSubscriptions: setPushSubscriptions });
+      notify('Appareil retiré.');
+    } catch (err) {
+      notify(err?.message || 'Suppression refusée.', 'error');
+    }
+  };
+
   const resetBookingFlow = () => {
     setBooking({
       serviceIds: [],
@@ -820,6 +1052,17 @@ export default function App() {
                 onManageStaffAccount={handleManageStaffAccount}
                 onChangeOwnUsername={handleChangeOwnUsername}
                 onChangeOwnPassword={handleChangeOwnPassword}
+                pushSubscriptions={pushSubscriptions}
+                liveAlerts={liveAlerts}
+                soundEnabled={soundEnabled}
+                onToggleSound={handleToggleSound}
+                notifPermission={notifPermission}
+                devicePushSubscribed={devicePushSubscribed}
+                onEnablePhoneNotifications={handleEnablePhoneNotifications}
+                onTestPhoneNotification={handleTestPhoneNotification}
+                onRemovePushSubscription={handleRemovePushSubscription}
+                onDismissAlert={(id) => setLiveAlerts((prev) => prev.filter((x) => x.id !== id))}
+                onClearAlerts={() => setLiveAlerts([])}
                 notify={notify}
               />
             </Suspense>

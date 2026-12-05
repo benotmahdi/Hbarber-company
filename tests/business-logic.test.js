@@ -23,6 +23,12 @@ import {
   INITIAL_BANNERS
 } from '../src/utils/salon.js';
 import {
+  arrayBufferToBase64Url,
+  detectDeviceLabel,
+  formatBookingAlertSummary,
+  urlBase64ToUint8Array
+} from '../src/utils/notifications.js';
+import {
   mapServiceFromDb,
   mapServiceToDb,
   mapBannerFromDb,
@@ -198,4 +204,34 @@ test('Supabase row mappers convert snake_case DB rows to camelCase UI objects cl
   assert.equal(validatePasswordChange({ currentPassword: 'old', newPassword: 'short', confirmPassword: 'short' }).ok, false);
   assert.equal(validatePasswordChange({ currentPassword: 'old', newPassword: 'LongPassword123!', confirmPassword: 'Mismatch123!' }).ok, false);
   assert.equal(validatePasswordChange({ currentPassword: 'old', newPassword: 'LongPassword123!', confirmPassword: 'LongPassword123!' }).ok, true);
+});
+
+test('Booking alert formatter, device detector, and VAPID base64url conversion work accurately', () => {
+  const samplePub = 'BGSCYP8vPOB2kZbj2F6mNnSdaaVi7TxvuFAG5gDI27KuQSx5RBh9aYHc-8zBeVqeBWo-9HotC0Y4EM_goTCPP7Q';
+  const bytes = urlBase64ToUint8Array(samplePub);
+  assert.equal(bytes.length, 65);
+  assert.equal(arrayBufferToBase64Url(bytes), samplePub);
+
+  const alert = formatBookingAlertSummary(
+    {
+      id: 'HB-7K9M2P',
+      clientName: 'Karim',
+      clientPhone: '+213555123456',
+      barberName: 'Hicham',
+      dateId: '2026-12-06',
+      time: '14:30',
+      serviceNames: ['Coupe Complète', 'Barbe'],
+      totalPrice: 1700
+    },
+    'fr-FR'
+  );
+  assert.equal(alert.title, 'Nouveau RDV — Karim');
+  assert.equal(alert.tag, 'hb-booking-HB-7K9M2P');
+  assert.match(alert.body, /2026-12-06 à 14:30/);
+  assert.match(alert.body, /Hicham/);
+  assert.match(alert.body, /1\s?700 DZD/);
+  assert.match(alert.body, /0555 12 34 56/);
+
+  assert.equal(detectDeviceLabel('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)', true), 'iPhone (App)');
+  assert.equal(detectDeviceLabel('Mozilla/5.0 (Linux; Android 14)', false), 'Android');
 });

@@ -186,3 +186,15 @@ export const mapAuditLogFromDb = (row) => ({
   details: row.details || {},
   createdAt: Number(row.created_at ?? row.createdAt ?? 0)
 });
+
+export const mapPushSubscriptionFromDb = (row) => ({
+  id: row.id,
+  tenantId: row.tenant_id ?? row.tenantId,
+  uid: row.uid,
+  role: row.role || 'owner',
+  endpoint: row.endpoint || '',
+  deviceLabel: row.device_label ?? row.deviceLabel ?? 'Téléphone',
+  active: row.active !== false,
+  createdAt: Number(row.created_at ?? row.createdAt ?? 0),
+  updatedAt: Number(row.updated_at ?? row.updatedAt ?? 0)
+});
