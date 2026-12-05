@@ -809,11 +809,18 @@ export default function App() {
           pushSaved = true;
         }
       } catch (err) {
-        const msg = String(err?.message || '');
-        if (msg.includes('upsert_push_subscription')) {
-          notify('Alertes navigateur activées. Exécutez 007_owner_push_notifications.sql dans Supabase pour le push écran verrouillé.', 'error');
+        const msg = String(err?.message || '').toLowerCase();
+        const code = String(err?.code || '').toUpperCase();
+        if (
+          msg.includes('upsert_push_subscription') ||
+          msg.includes('schema cache') ||
+          msg.includes('could not find the function') ||
+          code === 'PGRST202' ||
+          code === '42883'
+        ) {
+          notify('Alertes navigateur activées. Exécutez 007_owner_push_notifications.sql dans Supabase pour le push écran verrouillé.');
         } else {
-          notify(msg || 'Impossible d’enregistrer le push arrière-plan.', 'error');
+          notify(err?.message || 'Impossible d’enregistrer le push arrière-plan.', 'error');
         }
       }
     }

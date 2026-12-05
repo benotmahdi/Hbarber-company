@@ -234,18 +234,26 @@ export function subscribeStaffData(tenantId, role, setters) {
   });
   channel.subscribe();
 
-  const onVisibility = () => {
-    if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+  const syncReservations = () => {
+    if (typeof document === 'undefined' || document.visibilityState === 'visible') {
       loadStaffTable(tenantId, 'reservations', setters);
     }
   };
   if (typeof document !== 'undefined') {
-    document.addEventListener('visibilitychange', onVisibility);
+    document.addEventListener('visibilitychange', syncReservations);
   }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('focus', syncReservations);
+  }
+  const pollTimer = typeof setInterval !== 'undefined' ? setInterval(syncReservations, 20000) : null;
 
   return () => {
+    if (pollTimer) clearInterval(pollTimer);
     if (typeof document !== 'undefined') {
-      document.removeEventListener('visibilitychange', onVisibility);
+      document.removeEventListener('visibilitychange', syncReservations);
+    }
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('focus', syncReservations);
     }
     supabase.removeChannel(channel);
   };

@@ -179,6 +179,9 @@ export default function ClientBookingFlow({
                 {activeBanners.map((ad) => {
                   const isPicked = booking.appliedBannerId === ad.id;
                   const savings = Math.max(0, Number(ad.originalPrice || 0) - Number(ad.price || 0));
+                  const titleText = String(getLocalizedField(ad, 'title', lang) || '').replace(/\s*\+\s*/g, ' + ');
+                  const subtitleText = String(getLocalizedField(ad, 'subtitle', lang) || '').replace(/\s*\+\s*/g, ' + ');
+                  const showSubtitle = subtitleText && subtitleText.toLowerCase() !== titleText.toLowerCase();
                   return (
                     <button
                       key={ad.id}
@@ -192,50 +195,54 @@ export default function ClientBookingFlow({
                         }));
                         setStep(2);
                       }}
-                      className={`shrink-0 w-[19rem] sm:w-80 text-start p-4 rounded-3xl bg-[#0B0B0D] border transition-colors flex flex-col justify-between gap-2.5 ${
+                      className={`${
+                        activeBanners.length === 1 ? 'w-full sm:w-[22rem]' : 'shrink-0 w-[19rem] sm:w-80'
+                      } max-w-full overflow-hidden text-start p-4 rounded-3xl bg-[#0B0B0D] border transition-colors flex flex-col justify-between gap-2.5 ${
                         isPicked ? 'border-[#00E676] bg-emerald-500/10' : 'border-emerald-500/30 hover:border-[#00E676]'
                       }`}
                     >
-                      <div className="space-y-2">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[10px] font-extrabold text-[#00E676]">
+                      <div className="w-full min-w-0 space-y-2">
+                        <div className="flex items-center justify-between gap-2 min-w-0">
+                          <span className="text-[10px] font-extrabold text-[#00E676] truncate">
                             {getLocalizedField(ad, 'badge', lang)}
                           </span>
                           {savings > 0 && (
-                            <span className="px-2 py-0.5 rounded-full bg-[#00E676]/15 text-[#00E676] text-[10px] font-extrabold whitespace-nowrap">
+                            <span className="px-2 py-0.5 rounded-full bg-[#00E676]/15 text-[#00E676] text-[10px] font-extrabold whitespace-nowrap shrink-0">
                               -{formatPrice(savings, t.locale)} DZD
                             </span>
                           )}
                         </div>
                         {ad.image && (
-                          <div className="w-full h-32 sm:h-36 rounded-2xl overflow-hidden bg-black/60 border border-white/10">
+                          <div className="w-full aspect-[2/1] rounded-2xl overflow-hidden bg-black/60 border border-white/10">
                             <img
                               src={ad.image}
-                              alt={getLocalizedField(ad, 'title', lang)}
+                              alt={titleText}
                               className="w-full h-full object-cover"
                               loading="lazy"
                             />
                           </div>
                         )}
-                        <div className="font-display text-lg font-extrabold leading-snug">
-                          {getLocalizedField(ad, 'title', lang)}
+                        <div className="font-sans text-[15px] sm:text-base font-extrabold leading-snug tracking-tight text-white [overflow-wrap:anywhere]">
+                          {titleText}
                         </div>
-                        <div className="text-xs text-neutral-400 line-clamp-2">
-                          {getLocalizedField(ad, 'subtitle', lang)}
-                        </div>
+                        {showSubtitle && (
+                          <div className="text-xs text-neutral-400 line-clamp-2 [overflow-wrap:anywhere]">
+                            {subtitleText}
+                          </div>
+                        )}
                       </div>
-                      <div className="flex items-center justify-between gap-2 pt-1">
-                        <div className="flex items-baseline gap-1.5 min-w-0">
-                          <span className="font-display text-base sm:text-lg font-extrabold text-[#00E676] whitespace-nowrap">
+                      <div className="w-full min-w-0 flex items-center justify-between gap-2 pt-1">
+                        <div className="flex items-baseline gap-1.5 min-w-0 flex-wrap">
+                          <span className="font-sans text-base sm:text-lg font-extrabold tabular-nums text-[#00E676] whitespace-nowrap">
                             {formatPrice(ad.price, t.locale)} DZD
                           </span>
                           {Number(ad.originalPrice || 0) > Number(ad.price || 0) && (
-                            <span className="text-[11px] text-neutral-500 line-through whitespace-nowrap">
+                            <span className="text-[11px] tabular-nums text-neutral-500 line-through whitespace-nowrap">
                               {formatPrice(ad.originalPrice, t.locale)}
                             </span>
                           )}
                         </div>
-                        <span className="px-3 py-1 rounded-xl bg-[#00E676] text-[#050505] text-xs font-extrabold whitespace-nowrap shrink-0">
+                        <span className="px-3.5 py-1.5 rounded-xl bg-[#00E676] text-[#050505] text-xs font-extrabold whitespace-nowrap shrink-0">
                           {t.bookPack}
                         </span>
                       </div>
