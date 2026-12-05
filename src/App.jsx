@@ -10,6 +10,7 @@ import {
   detectDeviceLabel,
   ensureServiceWorkerRegistration,
   formatBookingAlertSummary,
+  isIosDevice,
   isStandalonePwa,
   playBookingAlertChime,
   showSystemBookingNotification,
@@ -266,21 +267,62 @@ export default function App() {
     };
   }, [tenantId]);
 
+  const syncOwnerPushDevice = useCallback(
+    async ({ silent = false } = {}) => {
+      if (!isSupabaseConfigured || activeAdmin?.role !== 'owner' || !VAPID_PUBLIC_KEY) {
+        return false;
+      }
+      if (typeof Notification === 'undefined' || Notification.permission !== 'granted') {
+        return false;
+      }
+      const reg = await ensureServiceWorkerRegistration();
+      if (!reg?.pushManager) return false;
+
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY)
+        });
+      }
+      const p256dh = arrayBufferToBase64Url(sub.getKey('p256dh'));
+      const auth = arrayBufferToBase64Url(sub.getKey('auth'));
+      if (!p256dh || !auth) return false;
+
+      await upsertPushSubscriptionRpc(tenantId, {
+        endpoint: sub.endpoint,
+        p256dh,
+        auth,
+        deviceLabel: detectDeviceLabel(navigator.userAgent, isStandalonePwa())
+      });
+      setDevicePushSubscribed(true);
+      loadStaffTable(tenantId, 'push_subscriptions', { onPushSubscriptions: setPushSubscriptions });
+      return true;
+    },
+    [activeAdmin?.role, tenantId]
+  );
+
   useEffect(() => {
     if (!activeAdmin || typeof window === 'undefined') return;
     if ('Notification' in window) {
       setNotifPermission(Notification.permission);
     }
     let cancelled = false;
-    ensureServiceWorkerRegistration().then((reg) =>
-      reg?.pushManager?.getSubscription?.().then((sub) => {
-        if (!cancelled) setDevicePushSubscribed(Boolean(sub));
-      })
-    );
+    ensureServiceWorkerRegistration().then(async (reg) => {
+      const existing = await reg?.pushManager?.getSubscription?.();
+      if (!cancelled) setDevicePushSubscribed(Boolean(existing));
+      if (!cancelled && 'Notification' in window && Notification.permission === 'granted') {
+        try {
+          await syncOwnerPushDevice({ silent: true });
+        } catch {
+          // Migration 007 may not be applied yet; fail silently during auto-sync
+        }
+      }
+    });
     return () => {
       cancelled = true;
     };
-  }, [activeAdmin]);
+  }, [activeAdmin, syncOwnerPushDevice]);
 
   useEffect(() => {
     seenReservationIdsRef.current = new Set();
@@ -773,7 +815,12 @@ export default function App() {
     if (soundEnabled) playBookingAlertChime();
     if (typeof window === 'undefined' || !('Notification' in window)) {
       setNotifPermission('unsupported');
-      notify('Ce navigateur ne supporte pas les notifications système.', 'error');
+      notify(
+        isIosDevice() && !isStandalonePwa()
+          ? 'Sur iPhone : Partager (↑) → « Sur l’écran d’accueil », ouvrez l’icône H BARBER Admin puis activez.'
+          : 'Ce navigateur ne supporte pas les notifications système.',
+        'error'
+      );
       return;
     }
 
@@ -784,30 +831,10 @@ export default function App() {
       return;
     }
 
-    const reg = await ensureServiceWorkerRegistration();
     let pushSaved = false;
-    if (VAPID_PUBLIC_KEY && reg?.pushManager && isSupabaseConfigured) {
+    if (VAPID_PUBLIC_KEY && isSupabaseConfigured && activeAdmin?.role === 'owner') {
       try {
-        let sub = await reg.pushManager.getSubscription();
-        if (!sub) {
-          sub = await reg.pushManager.subscribe({
-            userVisibleOnly: true,
-            applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY)
-          });
-        }
-        const p256dh = arrayBufferToBase64Url(sub.getKey('p256dh'));
-        const auth = arrayBufferToBase64Url(sub.getKey('auth'));
-        if (activeAdmin?.role === 'owner' && p256dh && auth) {
-          await upsertPushSubscriptionRpc(tenantId, {
-            endpoint: sub.endpoint,
-            p256dh,
-            auth,
-            deviceLabel: detectDeviceLabel(navigator.userAgent, isStandalonePwa())
-          });
-          loadStaffTable(tenantId, 'push_subscriptions', { onPushSubscriptions: setPushSubscriptions });
-          setDevicePushSubscribed(true);
-          pushSaved = true;
-        }
+        pushSaved = await syncOwnerPushDevice();
       } catch (err) {
         const msg = String(err?.message || '').toLowerCase();
         const code = String(err?.code || '').toUpperCase();

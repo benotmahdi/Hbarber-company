@@ -116,6 +116,13 @@ export default function AdminDashboard({
   const [barberForm, setBarberForm] = useState(EMPTY_STAFF);
   const [showBarberForm, setShowBarberForm] = useState(false);
   const [showPushPanel, setShowPushPanel] = useState(false);
+  const [dismissedPushPrompt, setDismissedPushPrompt] = useState(() => {
+    try {
+      return typeof window !== 'undefined' && window.sessionStorage?.getItem('hb_push_prompt_dismissed') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [pushBusy, setPushBusy] = useState(false);
   const [togglingBarberId, setTogglingBarberId] = useState(null);
   const [prodForm, setProdForm] = useState(EMPTY_PRODUCT);
@@ -392,6 +399,66 @@ export default function AdminDashboard({
           </button>
         </div>
       </div>
+
+      {!showPushPanel &&
+        !dismissedPushPrompt &&
+        ((isIosDevice() && !isStandalonePwa()) ||
+          notifPermission === 'default' ||
+          (isOwner && VAPID_PUBLIC_KEY && notifPermission === 'granted' && !devicePushSubscribed)) && (
+          <div className="p-4 rounded-2xl bg-emerald-500/10 border border-[#00E676]/55 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-start gap-3 min-w-0 flex-1">
+              <div className="w-9 h-9 rounded-xl bg-[#00E676]/20 text-[#00E676] flex items-center justify-center shrink-0 mt-0.5">
+                <BellRing className="w-4 h-4" />
+              </div>
+              <div className="space-y-0.5 min-w-0">
+                <div className="font-display text-sm font-extrabold text-white">
+                  {isIosDevice() && !isStandalonePwa()
+                    ? 'Activez les notifications sur cet iPhone'
+                    : 'Activer les alertes automatiques Nouveau RDV'}
+                </div>
+                <p className="text-[11px] text-neutral-300 leading-relaxed">
+                  {isIosDevice() && !isStandalonePwa()
+                    ? '1. Touchez Partager (↑) en bas de Safari → « Sur l’écran d’accueil » • 2. Ouvrez l’icône H BARBER Admin → 3. Touchez Activer une seule fois.'
+                    : 'Autorisez une seule fois : ensuite, votre téléphone sonne et affiche automatiquement chaque nouveau rendez-vous.'}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {!(isIosDevice() && !isStandalonePwa()) && (
+                <button
+                  type="button"
+                  disabled={pushBusy}
+                  onClick={async () => {
+                    if (!onEnablePhoneNotifications || pushBusy) return;
+                    setPushBusy(true);
+                    try {
+                      await onEnablePhoneNotifications();
+                    } finally {
+                      setPushBusy(false);
+                    }
+                  }}
+                  className="px-4 py-2.5 rounded-xl bg-[#00E676] text-[#050505] text-xs font-extrabold disabled:opacity-50 touch-manipulation"
+                >
+                  {pushBusy ? 'Activation...' : 'Activer maintenant'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setDismissedPushPrompt(true);
+                  try {
+                    window.sessionStorage?.setItem('hb_push_prompt_dismissed', '1');
+                  } catch {
+                    // Ignore storage failures
+                  }
+                }}
+                className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold text-neutral-300"
+              >
+                Plus tard
+              </button>
+            </div>
+          </div>
+        )}
 
       {showPushPanel && (
         <div className="p-4 rounded-2xl bg-[#0B0B0D] border border-emerald-500/35 space-y-3">
