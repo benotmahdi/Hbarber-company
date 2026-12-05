@@ -116,13 +116,7 @@ export default function AdminDashboard({
   const [barberForm, setBarberForm] = useState(EMPTY_STAFF);
   const [showBarberForm, setShowBarberForm] = useState(false);
   const [showPushPanel, setShowPushPanel] = useState(false);
-  const [dismissedPushPrompt, setDismissedPushPrompt] = useState(() => {
-    try {
-      return typeof window !== 'undefined' && window.sessionStorage?.getItem('hb_push_prompt_dismissed') === '1';
-    } catch {
-      return false;
-    }
-  });
+  const [dismissedPushPrompt, setDismissedPushPrompt] = useState(false);
   const [pushBusy, setPushBusy] = useState(false);
   const [togglingBarberId, setTogglingBarberId] = useState(null);
   const [prodForm, setProdForm] = useState(EMPTY_PRODUCT);
@@ -405,13 +399,13 @@ export default function AdminDashboard({
         ((isIosDevice() && !isStandalonePwa()) ||
           notifPermission === 'default' ||
           (isOwner && VAPID_PUBLIC_KEY && notifPermission === 'granted' && !devicePushSubscribed)) && (
-          <div className="p-4 rounded-2xl bg-emerald-500/10 border border-[#00E676]/55 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-start gap-3 min-w-0 flex-1">
+          <div className="p-4 rounded-2xl bg-emerald-500/10 border border-[#00E676]/55 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div className="flex items-start gap-3 w-full sm:w-auto sm:flex-1 min-w-0">
               <div className="w-9 h-9 rounded-xl bg-[#00E676]/20 text-[#00E676] flex items-center justify-center shrink-0 mt-0.5">
                 <BellRing className="w-4 h-4" />
               </div>
-              <div className="space-y-0.5 min-w-0">
-                <div className="font-display text-sm font-extrabold text-white">
+              <div className="space-y-1 min-w-0 flex-1">
+                <div className="font-display text-sm font-extrabold text-white leading-snug">
                   {isIosDevice() && !isStandalonePwa()
                     ? 'Activez les notifications sur cet iPhone'
                     : 'Activer les alertes automatiques Nouveau RDV'}
@@ -423,7 +417,7 @@ export default function AdminDashboard({
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto justify-end sm:justify-start">
               {!(isIosDevice() && !isStandalonePwa()) && (
                 <button
                   type="button"
@@ -444,15 +438,8 @@ export default function AdminDashboard({
               )}
               <button
                 type="button"
-                onClick={() => {
-                  setDismissedPushPrompt(true);
-                  try {
-                    window.sessionStorage?.setItem('hb_push_prompt_dismissed', '1');
-                  } catch {
-                    // Ignore storage failures
-                  }
-                }}
-                className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold text-neutral-300"
+                onClick={() => setDismissedPushPrompt(true)}
+                className="px-3.5 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold text-neutral-300"
               >
                 Plus tard
               </button>
